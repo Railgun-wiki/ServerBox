@@ -7832,4 +7832,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => 'Add fallback route';
+
+  @override
+  String get smoothChart => 'Smooth charts';
+
+  @override
+  String get smoothChartTip =>
+      'Draw metric history lines with smooth curves instead of straight segments';
+
+  @override
+  String get slidingChart => 'Sliding charts';
+
+  @override
+  String get slidingChartTip =>
+      'Slide live metric charts horizontally as new samples arrive';
 }

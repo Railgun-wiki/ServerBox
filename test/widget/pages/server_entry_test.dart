@@ -115,6 +115,32 @@ void main() {
     await tester.pump();
     expect(Stores.setting.serverOverview.fetch(), !initOverview);
 
+    // Toggle smoothChart
+    final initSmooth = Stores.setting.smoothChart.fetch();
+    final smoothRow = find.ancestor(
+      of: find.text(app_locale.l10n.smoothChart),
+      matching: find.byType(ListTile),
+    );
+    await tester.ensureVisible(smoothRow);
+    await tester.tap(
+      find.descendant(of: smoothRow, matching: find.byType(Switch)),
+    );
+    await tester.pump();
+    expect(Stores.setting.smoothChart.fetch(), !initSmooth);
+
+    // Toggle slidingChart
+    final initSliding = Stores.setting.slidingChart.fetch();
+    final slidingRow = find.ancestor(
+      of: find.text(app_locale.l10n.slidingChart),
+      matching: find.byType(ListTile),
+    );
+    await tester.ensureVisible(slidingRow);
+    await tester.tap(
+      find.descendant(of: slidingRow, matching: find.byType(Switch)),
+    );
+    await tester.pump();
+    expect(Stores.setting.slidingChart.fetch(), !initSliding);
+
     // Toggle keepStatusWhenErr
     final initKeep = Stores.setting.keepStatusWhenErr.fetch();
     final keepRow = find.ancestor(

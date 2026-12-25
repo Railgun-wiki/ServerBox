@@ -7391,6 +7391,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get routeFailedAddFallback => '添加备用路由';
+
+  @override
+  String get smoothChart => '平滑图表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲线绘制指标历史折线，而非直线连接';
+
+  @override
+  String get slidingChart => '滑动图表';
+
+  @override
+  String get slidingChartTip => '有新采样到达时，实时指标图表平滑向左滑动';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).

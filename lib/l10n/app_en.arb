@@ -9350,5 +9350,21 @@
   "routeFailedAddFallback": "Add fallback route",
   "@routeFailedAddFallback": {
     "description": "Action button on a failed private-LAN connection notice to add a WAN fallback route."
+  },
+  "smoothChart": "Smooth charts",
+  "@smoothChart": {
+    "description": "Setting title for drawing metric history charts with smooth curves."
+  },
+  "smoothChartTip": "Draw metric history lines with smooth curves instead of straight segments",
+  "@smoothChartTip": {
+    "description": "Help text for the smooth charts setting."
+  },
+  "slidingChart": "Sliding charts",
+  "@slidingChart": {
+    "description": "Setting title for sliding live metric charts horizontally on updates."
+  },
+  "slidingChartTip": "Slide live metric charts horizontally as new samples arrive",
+  "@slidingChartTip": {
+    "description": "Help text for the sliding charts setting."
   }
 }

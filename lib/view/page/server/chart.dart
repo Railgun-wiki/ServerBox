@@ -4,6 +4,9 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
+import 'package:server_box/data/res/default.dart';
+import 'package:server_box/data/store/setting.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/server/detail/window_gaps.dart';
 
 /// What a reading's history is drawn as, wherever it is drawn.
@@ -129,6 +132,14 @@ class MetricChartSpec {
   /// with empty series still labels the lone drawn device line.
   final Set<String>? singleLegendExcept;
 
+  /// Whether lines render with horizontal-tangent cubic Bézier curves instead
+  /// of straight segments. When null, reads [SettingStore.smoothChart].
+  final bool? smooth;
+
+  /// Whether live detail charts slide smoothly leftwards as new samples
+  /// arrive. When null, reads [SettingStore.slidingChart].
+  final bool? sliding;
+
   const MetricChartSpec({
     required this.series,
     required this.format,
@@ -144,6 +155,8 @@ class MetricChartSpec {
     this.yMax,
     this.animate = true,
     this.singleLegendExcept,
+    this.smooth,
+    this.sliding,
   });
 
   bool get hasData => series.any((s) => s.hasSpots);
@@ -175,52 +188,47 @@ class MetricChart extends StatelessWidget {
     }
     if (activeSeries.isEmpty) return UIs.placeholder;
 
-    final singleSeries = activeSeries.length == 1;
-    final alone = [for (final spots in activeSpots) _aloneIn(spots)];
-    final bars = <LineChartBarData>[
-      for (var i = 0; i < activeSeries.length; i++)
-        LineChartBarData(
-          spots: activeSpots[i],
-          // Straight: fl_chart's curve passes above and below the samples
-          // (`[50, 99, 99, 50]` peaks near 103), and its overshoot guard
-          // flattens every curve back to straight anyway.
-          isCurved: false,
-          barWidth: 1.8,
-          isStrokeCapRound: true,
-          isStrokeJoinRound: true,
-          color: activeSeries[i].color,
-          // A lone sample is a point, and there is nothing to draw a line
-          // between: with the dots off, the first poll's worth of a machine
-          // was a plot with nothing in it, for as long as the second took to
-          // arrive. From two on it is the line, and a dot per sample on it
-          // would be what is read instead. The same between two breaks.
-          dotData: FlDotData(
-            show: alone[i].isNotEmpty || spec.showEndDot,
-            checkToShowDot: (spot, barData) =>
-                alone[i].contains(spot) ||
-                (spec.showEndDot && identical(spot, barData.spots.last)),
-            getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-              radius: spec.showEndDot ? 2.6 : 2,
-              color: activeSeries[i].color,
-              strokeWidth: 0,
-            ),
-          ),
-          belowBarData: BarAreaData(
-            show: singleSeries && spec.areaFill,
-            gradient: singleSeries && spec.areaFill
-                ? LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      activeSeries[i].color.withValues(alpha: 0.20),
-                      activeSeries[i].color.withValues(alpha: 0.0),
-                    ],
-                  )
-                : null,
-          ),
-        ),
-    ];
+    final hasStore = getIt.isRegistered<SettingStore>();
+    final listenSmooth = spec.smooth == null && hasStore;
+    final listenSliding = spec.sliding == null && hasStore;
+    if (!listenSmooth && !listenSliding) {
+      return _buildChart(
+        context,
+        activeSeries: activeSeries,
+        activeSpots: activeSpots,
+        breaks: breaks,
+        smooth: spec.smooth ?? false,
+        sliding: spec.sliding ?? false,
+      );
+    }
 
+    final listenable = Listenable.merge([
+      if (listenSmooth) Stores.setting.smoothChart.listenable(),
+      if (listenSliding) Stores.setting.slidingChart.listenable(),
+    ]);
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) => _buildChart(
+        context,
+        activeSeries: activeSeries,
+        activeSpots: activeSpots,
+        breaks: breaks,
+        smooth: spec.smooth ?? Stores.setting.smoothChart.fetch(),
+        sliding: spec.sliding ?? Stores.setting.slidingChart.fetch(),
+      ),
+    );
+  }
+
+  Widget _buildChart(
+    BuildContext context, {
+    required List<HistorySeries> activeSeries,
+    required List<List<FlSpot>> activeSpots,
+    required Set<int> breaks,
+    required bool smooth,
+    required bool sliding,
+  }) {
+    final singleSeries = activeSeries.length == 1;
+    final clampedAxis = spec.axis.clamp(0.0, 1.0);
     final hasLegend =
         spec.axis >= 1 &&
         (activeSeries.length > 1 ||
@@ -243,9 +251,10 @@ class MetricChart extends StatelessWidget {
       padding: EdgeInsets.lerp(
         EdgeInsets.zero,
         EdgeInsets.fromLTRB(0, 15, 0, hasLegend ? 0 : 15),
-        spec.axis.clamp(0.0, 1.0),
+        clampedAxis,
       )!,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           () {
@@ -253,23 +262,91 @@ class MetricChart extends StatelessWidget {
                 spec.animate &&
                 spec.axis >= 1 &&
                 Scrollable.recommendDeferredLoadingForContext(context);
-            final plot = RepaintBoundary(
-              child: buildHistoryLineChart(
-                bars,
+            final tooltipFont = Theme.of(context).textTheme.bodyMedium!;
+            final Widget plotWidget;
+            if (smooth || sliding) {
+              plotWidget = _SmoothSlidingChart(
                 series: activeSeries,
+                times: spec.times,
                 format: spec.format,
-                tooltipFont: Theme.of(context).textTheme.bodyMedium!,
+                tooltipFont: tooltipFont,
                 binaryScale: spec.binaryScale,
                 ceiling: spec.ceiling,
                 window: spec.window,
                 bands: spec.bands,
-                axis: spec.axis.clamp(0.0, 1.0),
+                breaks: breaks,
+                axis: clampedAxis,
+                areaFill: spec.areaFill,
+                showEndDot: spec.showEndDot,
+                animate: spec.animate && !deferAnim && breaks.isEmpty,
+                smooth: smooth,
+                sliding: sliding,
+              );
+            } else {
+              final alone = [for (final spots in activeSpots) _aloneIn(spots)];
+              final bars = <LineChartBarData>[
+                for (var i = 0; i < activeSeries.length; i++)
+                  LineChartBarData(
+                    spots: activeSpots[i],
+                    // Straight: fl_chart's curve passes above and below the
+                    // samples (`[50, 99, 99, 50]` peaks near 103), and its
+                    // overshoot guard flattens every curve back to straight
+                    // anyway.
+                    isCurved: false,
+                    barWidth: 1.8,
+                    isStrokeCapRound: true,
+                    isStrokeJoinRound: true,
+                    color: activeSeries[i].color,
+                    // A lone sample is a point, and there is nothing to draw a
+                    // line between: with the dots off, the first poll's worth
+                    // of a machine was a plot with nothing in it, for as long
+                    // as the second took to arrive. From two on it is the
+                    // line, and a dot per sample on it would be what is read
+                    // instead. The same between two breaks.
+                    dotData: FlDotData(
+                      show: alone[i].isNotEmpty || spec.showEndDot,
+                      checkToShowDot: (spot, barData) =>
+                          alone[i].contains(spot) ||
+                          (spec.showEndDot &&
+                              identical(spot, barData.spots.last)),
+                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                        radius: spec.showEndDot ? 2.6 : 2,
+                        color: activeSeries[i].color,
+                        strokeWidth: 0,
+                      ),
+                    ),
+                    belowBarData: BarAreaData(
+                      show: singleSeries && spec.areaFill,
+                      gradient: singleSeries && spec.areaFill
+                          ? LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                activeSeries[i].color.withValues(alpha: 0.20),
+                                activeSeries[i].color.withValues(alpha: 0.0),
+                              ],
+                            )
+                          : null,
+                    ),
+                  ),
+              ];
+              plotWidget = buildHistoryLineChart(
+                bars,
+                series: activeSeries,
+                format: spec.format,
+                tooltipFont: tooltipFont,
+                binaryScale: spec.binaryScale,
+                ceiling: spec.ceiling,
+                window: spec.window,
+                bands: spec.bands,
+                axis: clampedAxis,
                 // Between two lists of points fl_chart moves each to the one
                 // at its index, and a break to where a point was: the line
                 // would close over it for as long as that takes.
                 animate: spec.animate && !deferAnim && breaks.isEmpty,
-              ),
-            );
+              );
+            }
+            final plot = RepaintBoundary(child: plotWidget);
             return spec.fill
                 ? Expanded(child: plot)
                 : SizedBox(height: spec.height, child: plot);
@@ -824,4 +901,925 @@ Widget buildBandedChart(
       );
     },
   );
+}
+
+/// Splits [values] into contiguous runs of finite samples, breaking on `null`,
+/// non-finite entries, or sample indices in [breaks] so gaps are never bridged.
+List<List<Offset>> splitChartRuns(
+  List<double?> values,
+  List<int> times, {
+  Set<int> breaks = const {},
+}) {
+  final runs = <List<Offset>>[];
+  var current = <Offset>[];
+  var broken = false;
+  for (var i = 0; i < values.length; i++) {
+    broken = broken || breaks.contains(i);
+    final v = values[i];
+    if (v == null || !v.isFinite || (times.isNotEmpty && i >= times.length)) {
+      if (current.isNotEmpty) {
+        runs.add(current);
+        current = <Offset>[];
+      }
+      continue;
+    }
+    if (broken && current.isNotEmpty) {
+      runs.add(current);
+      current = <Offset>[];
+    }
+    broken = false;
+    final x = times.isEmpty ? i.toDouble() : times[i].toDouble();
+    current.add(Offset(x, v));
+  }
+  if (current.isNotEmpty) runs.add(current);
+  return runs;
+}
+
+/// Builds a Mission Center-style horizontal-tangent cubic Bézier path through
+/// [points], strictly bounded within `[min(y0, y1), max(y0, y1)]` on every
+/// segment so curves never overshoot local extrema.
+Path buildSmoothChartPath(List<Offset> points) {
+  final path = Path();
+  if (points.isEmpty) return path;
+  path.moveTo(points.first.dx, points.first.dy);
+  for (var i = 0; i < points.length - 1; i++) {
+    final p0 = points[i];
+    final p1 = points[i + 1];
+    final midX = (p0.dx + p1.dx) / 2;
+    path.cubicTo(midX, p0.dy, midX, p1.dy, p1.dx, p1.dy);
+  }
+  return path;
+}
+
+/// Builds a straight-segment polyline path through [points].
+Path buildStraightChartPath(List<Offset> points) {
+  final path = Path();
+  if (points.isEmpty) return path;
+  path.moveTo(points.first.dx, points.first.dy);
+  for (var i = 1; i < points.length; i++) {
+    path.lineTo(points[i].dx, points[i].dy);
+  }
+  return path;
+}
+
+/// Computes horizontal translation for sliding chart frames: `+spacing` at
+/// `progress == 0.0` so the incoming segment stays clipped on the right, and
+/// `0.0` at `progress == 1.0`.
+double slidingChartOffsetX(double spacing, double progress) {
+  if (!spacing.isFinite || spacing <= 0) return 0.0;
+  return spacing * (1.0 - progress.clamp(0.0, 1.0));
+}
+
+/// Returns the horizontal width in X-axis units of the newest sample interval.
+double latestSampleStepX({
+  required List<List<List<Offset>>> seriesRuns,
+  List<int> times = const [],
+}) {
+  if (times.length >= 2) {
+    final dx = (times.last - times[times.length - 2]).toDouble();
+    return dx.isFinite && dx > 0 ? dx : 0.0;
+  }
+  double? lastX;
+  double? prevX;
+  for (final runs in seriesRuns) {
+    for (final run in runs) {
+      for (final pt in run) {
+        if (lastX == null || pt.dx > lastX) {
+          if (lastX != null) prevX = lastX;
+          lastX = pt.dx;
+        } else if (pt.dx < lastX && (prevX == null || pt.dx > prevX)) {
+          prevX = pt.dx;
+        }
+      }
+    }
+  }
+  if (lastX == null || prevX == null) return 0.0;
+  final dx = lastX - prevX;
+  return dx.isFinite && dx > 0 ? dx : 0.0;
+}
+
+/// Computes the horizontal pixel width of the newest sample interval using
+/// Mission Center's 1-sample lead-in bleed (`plotMinX = minX + dx`,
+/// `spacing = plotWidth * dx / (maxX - plotMinX)`), so translating by
+/// [slidingChartOffsetX] keeps both left and right edges seamlessly filled
+/// throughout `progress` in `[0.0, 1.0]`.
+double computeSlidingSpacing({
+  required double plotWidth,
+  required double minX,
+  required double maxX,
+  required List<List<List<Offset>>> seriesRuns,
+  List<int> times = const [],
+}) {
+  final spanX = maxX - minX;
+  if (!plotWidth.isFinite ||
+      plotWidth <= 0 ||
+      !spanX.isFinite ||
+      spanX <= 0) {
+    return 0.0;
+  }
+  final dx = latestSampleStepX(seriesRuns: seriesRuns, times: times);
+  if (dx <= 0 || spanX <= dx) return 0.0;
+  final effectiveSpan = spanX - dx;
+  return (plotWidth * dx / effectiveSpan).clamp(0.0, plotWidth);
+}
+
+class _SmoothSlidingChart extends StatefulWidget {
+  const _SmoothSlidingChart({
+    required this.series,
+    required this.times,
+    required this.format,
+    required this.tooltipFont,
+    required this.binaryScale,
+    required this.ceiling,
+    required this.window,
+    required this.bands,
+    this.breaks = const {},
+    required this.axis,
+    required this.areaFill,
+    required this.showEndDot,
+    required this.animate,
+    required this.smooth,
+    required this.sliding,
+  });
+
+  final List<HistorySeries> series;
+  final List<int> times;
+  final String Function(double) format;
+  final TextStyle tooltipFont;
+  final bool binaryScale;
+  final double? ceiling;
+  final ({int from, int to})? window;
+  final List<ChartBand> bands;
+  final Set<int> breaks;
+  final double axis;
+  final bool areaFill;
+  final bool showEndDot;
+  final bool animate;
+  final bool smooth;
+  final bool sliding;
+
+  @override
+  State<_SmoothSlidingChart> createState() => _SmoothSlidingChartState();
+}
+
+class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _slideCtrl;
+  late List<List<List<Offset>>> _seriesRuns;
+  late double _bottom;
+  late double _top;
+  late double _interval;
+  late double _gutter;
+  late double _minX;
+  late double _maxX;
+  late double _sampleStepX;
+  bool _reduceMotion = false;
+  double? _pointerLocalX;
+
+  @override
+  void initState() {
+    super.initState();
+    _slideCtrl = AnimationController(
+      vsync: this,
+      duration: _slidingDuration(),
+      value: 1.0,
+    );
+    _recomputeMetrics();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final systemReduce = context.reduceMotion;
+    _reduceMotion = getIt.isRegistered<SettingStore>()
+        ? Stores.setting.motionPref.fetch().reduces(system: systemReduce)
+        : systemReduce;
+    if (!_canAnimateSliding() && _slideCtrl.value != 1.0) {
+      _slideCtrl.value = 1.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_SmoothSlidingChart old) {
+    super.didUpdateWidget(old);
+    _recomputeMetrics();
+    if (!_canAnimateSliding()) {
+      if (_slideCtrl.value != 1.0) {
+        _slideCtrl.value = 1.0;
+      }
+      return;
+    }
+    if (_didNewLiveSampleArrive(old)) {
+      _slideCtrl.duration = _slidingDuration();
+      _slideCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _slideCtrl.dispose();
+    super.dispose();
+  }
+
+  Duration _slidingDuration() {
+    final secs = getIt.isRegistered<SettingStore>()
+        ? Stores.setting.serverStatusUpdateInterval.fetch()
+        : Defaults.updateInterval;
+    return Duration(seconds: secs > 0 ? secs : Defaults.updateInterval);
+  }
+
+  bool _canAnimateSliding() =>
+      widget.sliding &&
+      widget.axis >= 1 &&
+      widget.animate &&
+      !_reduceMotion &&
+      !Scrollable.recommendDeferredLoadingForContext(context);
+
+  bool _didNewLiveSampleArrive(_SmoothSlidingChart old) {
+    if (widget.bands.isNotEmpty) return false;
+    if (widget.times.isNotEmpty && old.times.isNotEmpty) {
+      if (widget.window != null && widget.window!.to > widget.times.last) {
+        return false;
+      }
+      if (widget.times.length < 2) return false;
+      final newLast = widget.times.last;
+      final oldLast = old.times.last;
+      final newFirst = widget.times.first;
+      final oldFirst = old.times.first;
+      return newLast > oldLast && newFirst >= oldFirst && newFirst <= oldLast;
+    }
+    if (widget.times.isEmpty && old.times.isEmpty) {
+      if (widget.series.isEmpty || old.series.isEmpty) return false;
+      if (widget.series.length != old.series.length ||
+          widget.series.first.label != old.series.first.label) {
+        return false;
+      }
+      final oldVals = old.series.first.values;
+      final newVals = widget.series.first.values;
+      if (newVals.length < 2) return false;
+      if (newVals.length == oldVals.length + 1) return true;
+      if (newVals.length == oldVals.length &&
+          newVals.first == oldVals[1] &&
+          newVals[newVals.length - 2] == oldVals.last) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _recomputeMetrics() {
+    _seriesRuns = [
+      for (final s in widget.series)
+        splitChartRuns(s.values, widget.times, breaks: widget.breaks),
+    ];
+
+    var peak = double.negativeInfinity;
+    var trough = double.infinity;
+    var dataMinX = double.infinity;
+    var dataMaxX = double.negativeInfinity;
+    double? firstX;
+    var allSameX = true;
+
+    for (final runs in _seriesRuns) {
+      for (final run in runs) {
+        for (final pt in run) {
+          if (pt.dy > peak) peak = pt.dy;
+          if (pt.dy < trough) trough = pt.dy;
+          if (pt.dx < dataMinX) dataMinX = pt.dx;
+          if (pt.dx > dataMaxX) dataMaxX = pt.dx;
+          if (firstX == null) {
+            firstX = pt.dx;
+          } else if (pt.dx != firstX) {
+            allSameX = false;
+          }
+        }
+      }
+    }
+
+    final scale = niceAxis(
+      trough: trough,
+      peak: peak,
+      binary: widget.binaryScale,
+      ceiling: widget.ceiling,
+    );
+    _bottom = scale.bottom;
+    _top = scale.top;
+    _interval = scale.interval;
+    _gutter = axisWidth(_bottom, _top, _interval, widget.format) * widget.axis;
+
+    final w = widget.window;
+    if (w != null && w.to > w.from) {
+      _minX = w.from.toDouble();
+      _maxX = w.to.toDouble();
+    } else if (allSameX && firstX != null) {
+      _minX = firstX - 1;
+      _maxX = firstX + 1;
+    } else if (dataMinX.isFinite && dataMaxX.isFinite && dataMaxX > dataMinX) {
+      _minX = dataMinX;
+      _maxX = dataMaxX;
+    } else {
+      _minX = 0;
+      _maxX = 1;
+    }
+    _sampleStepX = latestSampleStepX(
+      seriesRuns: _seriesRuns,
+      times: widget.times,
+    );
+  }
+
+  bool get _useSlidingBleed {
+    if (!widget.sliding || widget.axis < 1 || widget.bands.isNotEmpty) {
+      return false;
+    }
+    if (widget.window != null &&
+        widget.times.isNotEmpty &&
+        widget.window!.to > widget.times.last) {
+      return false;
+    }
+    return _sampleStepX > 0 && (_maxX - _minX) > _sampleStepX;
+  }
+
+  double get _plotMinX => _useSlidingBleed ? _minX + _sampleStepX : _minX;
+
+  void _setPointerX(double? x) {
+    if (_pointerLocalX == x) return;
+    setState(() => _pointerLocalX = x);
+  }
+
+  ({
+    double anchorX,
+    double anchorY,
+    List<({String label, Color color, double x, double y, double value})> items,
+  })?
+  _resolveTooltip(
+    double localX,
+    double plotWidth,
+    double plotHeight, {
+    required double plotMinX,
+    required double slideDx,
+  }) {
+    final spanX = _maxX - plotMinX;
+    final spanY = _top - _bottom;
+    if (plotWidth <= 0 ||
+        plotHeight <= 0 ||
+        !spanX.isFinite ||
+        spanX <= 0 ||
+        !spanY.isFinite ||
+        spanY <= 0) {
+      return null;
+    }
+
+    final adjustedX = localX - slideDx;
+    final targetX = plotMinX + (adjustedX / plotWidth) * spanX;
+    double? bestX;
+    var bestDist = double.infinity;
+
+    for (final runs in _seriesRuns) {
+      for (final run in runs) {
+        for (final pt in run) {
+          final dist = (pt.dx - targetX).abs();
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestX = pt.dx;
+          }
+        }
+      }
+    }
+    if (bestX == null) return null;
+
+    final tol = math.max(1e-6, spanX * 0.02);
+    final items =
+        <({String label, Color color, double x, double y, double value})>[];
+    var sumY = 0.0;
+    for (var i = 0; i < widget.series.length; i++) {
+      Offset? match;
+      var matchDist = double.infinity;
+      for (final run in _seriesRuns[i]) {
+        for (final pt in run) {
+          final d = (pt.dx - bestX).abs();
+          if (d <= tol && d < matchDist) {
+            matchDist = d;
+            match = pt;
+          }
+        }
+      }
+      if (match == null) continue;
+      final px = ((match.dx - plotMinX) / spanX) * plotWidth + slideDx;
+      final py = (1.0 - (match.dy - _bottom) / spanY) * plotHeight;
+      sumY += py;
+      items.add((
+        label: widget.series[i].label,
+        color: widget.series[i].color,
+        x: px,
+        y: py,
+        value: match.dy,
+      ));
+    }
+    if (items.isEmpty) return null;
+    final anchorX = (((bestX - plotMinX) / spanX) * plotWidth + slideDx)
+        .clamp(0.0, plotWidth);
+    final anchorY = sumY / items.length;
+    return (anchorX: anchorX, anchorY: anchorY, items: items);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    final labelColor =
+        (UIs.text12Grey.color ?? Theme.of(context).colorScheme.onSurfaceVariant)
+            .withValues(alpha: widget.axis);
+
+    final chart = LayoutBuilder(
+      builder: (context, cons) {
+        final totalWidth = cons.maxWidth;
+        final totalHeight = cons.maxHeight;
+        if (!totalWidth.isFinite ||
+            totalWidth <= 0 ||
+            !totalHeight.isFinite ||
+            totalHeight <= 0) {
+          return UIs.placeholder;
+        }
+        final plotWidth = math.max(1.0, totalWidth - _gutter);
+        final useBleed = _useSlidingBleed;
+        final plotMinX = _plotMinX;
+        final spacing = useBleed
+            ? computeSlidingSpacing(
+                plotWidth: plotWidth,
+                minX: _minX,
+                maxX: _maxX,
+                seriesRuns: _seriesRuns,
+                times: widget.times,
+              )
+            : 0.0;
+
+        final plotLayer = RepaintBoundary(
+          child: CustomPaint(
+            painter: _PlotCurvePainter(
+              series: widget.series,
+              seriesRuns: _seriesRuns,
+              minX: plotMinX,
+              maxX: _maxX,
+              bottom: _bottom,
+              top: _top,
+              smooth: widget.smooth,
+              areaFill: widget.areaFill,
+              showEndDot: widget.showEndDot,
+            ),
+            size: Size(plotWidth, totalHeight),
+          ),
+        );
+
+        final interactive = widget.axis >= 1;
+
+        final Widget slidingPlot = ClipRect(
+          clipper: _PlotClipper(clipHorizontal: useBleed),
+          child: widget.sliding
+              ? AnimatedBuilder(
+                  animation: _slideCtrl,
+                  child: plotLayer,
+                  builder: (context, child) {
+                    final dx = slidingChartOffsetX(spacing, _slideCtrl.value);
+                    return Transform.translate(
+                      offset: Offset(dx, 0),
+                      child: child,
+                    );
+                  },
+                )
+              : plotLayer,
+        );
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (widget.axis > 0)
+              Positioned.fill(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _AxisGridPainter(
+                      bottom: _bottom,
+                      top: _top,
+                      interval: _interval,
+                      axis: widget.axis,
+                      gutter: _gutter,
+                      format: widget.format,
+                      labelStyle: UIs.text12Grey.copyWith(color: labelColor),
+                      textScaler: textScaler,
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: _gutter,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: slidingPlot,
+            ),
+            if (interactive)
+              Positioned(
+                left: _gutter,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                child: MouseRegion(
+                  onHover: (e) => _setPointerX(e.localPosition.dx),
+                  onExit: (_) => _setPointerX(null),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) => _setPointerX(d.localPosition.dx),
+                    onTapUp: (_) => _setPointerX(null),
+                    onTapCancel: () => _setPointerX(null),
+                    onHorizontalDragStart: (d) =>
+                        _setPointerX(d.localPosition.dx),
+                    onHorizontalDragUpdate: (d) =>
+                        _setPointerX(d.localPosition.dx),
+                    onHorizontalDragEnd: (_) => _setPointerX(null),
+                    onHorizontalDragCancel: () => _setPointerX(null),
+                    child: _pointerLocalX == null
+                        ? const SizedBox.expand()
+                        : AnimatedBuilder(
+                            animation: _slideCtrl,
+                            builder: (context, _) {
+                              final slideDx = useBleed
+                                  ? slidingChartOffsetX(
+                                      spacing,
+                                      _slideCtrl.value,
+                                    )
+                                  : 0.0;
+                              final tooltip = _resolveTooltip(
+                                _pointerLocalX!,
+                                plotWidth,
+                                totalHeight,
+                                plotMinX: plotMinX,
+                                slideDx: slideDx,
+                              );
+                              if (tooltip == null) {
+                                return const SizedBox.expand();
+                              }
+                              return Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: CustomPaint(
+                                      painter: _TooltipIndicatorPainter(
+                                        anchorX: tooltip.anchorX,
+                                        items: tooltip.items,
+                                        dotBorderColor: Theme.of(
+                                          context,
+                                        ).colorScheme.surface,
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned.fill(
+                                    child: CustomSingleChildLayout(
+                                      delegate: _TooltipLayoutDelegate(
+                                        anchorX: tooltip.anchorX,
+                                        anchorY: tooltip.anchorY,
+                                      ),
+                                      child: Container(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 220,
+                                        ),
+                                        padding: const EdgeInsets.all(5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xE6263238),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            for (final item in tooltip.items)
+                                              Text(
+                                                '${item.label} ${widget.format(item.value)}',
+                                                style: TextStyle(
+                                                  fontFamily: widget
+                                                      .tooltipFont
+                                                      .fontFamily,
+                                                  fontFamilyFallback: widget
+                                                      .tooltipFont
+                                                      .fontFamilyFallback,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+
+    if (widget.bands.isEmpty || _maxX <= _minX) return chart;
+    return buildBandedChart(
+      chart,
+      bands: widget.bands,
+      minX: _minX,
+      maxX: _maxX,
+      axisWidth: _gutter,
+    );
+  }
+}
+
+class _PlotClipper extends CustomClipper<Rect> {
+  const _PlotClipper({required this.clipHorizontal});
+
+  final bool clipHorizontal;
+
+  @override
+  Rect getClip(Size size) => clipHorizontal
+      ? Rect.fromLTRB(0, -3, size.width, size.height + 3)
+      : Rect.fromLTRB(-4, -3, size.width + 4, size.height + 3);
+
+  @override
+  bool shouldReclip(_PlotClipper old) => old.clipHorizontal != clipHorizontal;
+}
+
+class _AxisGridPainter extends CustomPainter {
+  _AxisGridPainter({
+    required this.bottom,
+    required this.top,
+    required this.interval,
+    required this.axis,
+    required this.gutter,
+    required this.format,
+    required this.labelStyle,
+    required this.textScaler,
+  });
+
+  final double bottom;
+  final double top;
+  final double interval;
+  final double axis;
+  final double gutter;
+  final String Function(double) format;
+  final TextStyle labelStyle;
+  final TextScaler textScaler;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final spanY = top - bottom;
+    if (!spanY.isFinite || spanY <= 0 || !interval.isFinite || interval <= 0) {
+      return;
+    }
+
+    final gridPaint = Paint()
+      ..color = const Color(0xFF585B5E).withValues(alpha: 0.12 * axis)
+      ..strokeWidth = 1.0;
+
+    var ticks = 0;
+    for (
+      var v = bottom;
+      v <= top + interval * 1e-6 && ticks < 32;
+      v += interval, ticks++
+    ) {
+      if (!v.isFinite) break;
+      final frac = ((v - bottom) / spanY).clamp(0.0, 1.0);
+      final y = size.height * (1.0 - frac);
+      canvas.drawLine(Offset(gutter, y), Offset(size.width, y), gridPaint);
+
+      if (gutter > 4) {
+        final painter = TextPainter(
+          text: TextSpan(text: format(v), style: labelStyle),
+          textDirection: TextDirection.ltr,
+          textScaler: textScaler,
+          maxLines: 1,
+        )..layout();
+        final x = math.max(0.0, gutter - 8 - painter.width);
+        painter.paint(canvas, Offset(x, y - painter.height / 2));
+        painter.dispose();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AxisGridPainter old) =>
+      old.bottom != bottom ||
+      old.top != top ||
+      old.interval != interval ||
+      old.axis != axis ||
+      old.gutter != gutter ||
+      old.labelStyle != labelStyle ||
+      old.textScaler != textScaler;
+}
+
+class _PlotCurvePainter extends CustomPainter {
+  _PlotCurvePainter({
+    required this.series,
+    required this.seriesRuns,
+    required this.minX,
+    required this.maxX,
+    required this.bottom,
+    required this.top,
+    required this.smooth,
+    required this.areaFill,
+    required this.showEndDot,
+  });
+
+  final List<HistorySeries> series;
+  final List<List<List<Offset>>> seriesRuns;
+  final double minX;
+  final double maxX;
+  final double bottom;
+  final double top;
+  final bool smooth;
+  final bool areaFill;
+  final bool showEndDot;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final spanX = maxX - minX;
+    final spanY = top - bottom;
+    if (size.width <= 0 ||
+        size.height <= 0 ||
+        !spanX.isFinite ||
+        spanX <= 0 ||
+        !spanY.isFinite ||
+        spanY <= 0) {
+      return;
+    }
+
+    double xFor(double x) => ((x - minX) / spanX) * size.width;
+    double yFor(double y) => (1.0 - (y - bottom) / spanY) * size.height;
+
+    final singleSeries = series.length == 1;
+
+    for (var sIdx = 0; sIdx < series.length; sIdx++) {
+      final runs = seriesRuns[sIdx];
+      if (runs.isEmpty) continue;
+      final color = series[sIdx].color;
+
+      final stroke = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+
+      final fillPaint = singleSeries && areaFill
+          ? (Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  color.withValues(alpha: 0.20),
+                  color.withValues(alpha: 0.0),
+                ],
+              ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)))
+          : null;
+
+      Paint? dotPaint;
+      final mappedRuns = [
+        for (final run in runs)
+          [for (final pt in run) Offset(xFor(pt.dx), yFor(pt.dy))],
+      ];
+
+      for (final pts in mappedRuns) {
+        if (pts.isEmpty) continue;
+        if (pts.length == 1) {
+          dotPaint ??= Paint()..color = color;
+          canvas.drawCircle(pts.first, showEndDot ? 2.6 : 2.0, dotPaint);
+          continue;
+        }
+        final path = smooth
+            ? buildSmoothChartPath(pts)
+            : buildStraightChartPath(pts);
+        if (fillPaint != null) {
+          final area = Path.from(path)
+            ..lineTo(pts.last.dx, size.height)
+            ..lineTo(pts.first.dx, size.height)
+            ..close();
+          canvas.drawPath(area, fillPaint);
+        }
+        canvas.drawPath(path, stroke);
+      }
+
+      if (showEndDot && mappedRuns.last.length > 1) {
+        dotPaint ??= Paint()..color = color;
+        canvas.drawCircle(mappedRuns.last.last, 2.6, dotPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlotCurvePainter old) =>
+      old.minX != minX ||
+      old.maxX != maxX ||
+      old.bottom != bottom ||
+      old.top != top ||
+      old.smooth != smooth ||
+      old.areaFill != areaFill ||
+      old.showEndDot != showEndDot ||
+      !_sameSeriesData(old);
+
+  bool _sameSeriesData(_PlotCurvePainter old) {
+    if (old.series.length != series.length ||
+        old.seriesRuns.length != seriesRuns.length) {
+      return false;
+    }
+    for (var i = 0; i < series.length; i++) {
+      if (old.series[i].color != series[i].color) return false;
+      final aRuns = old.seriesRuns[i];
+      final bRuns = seriesRuns[i];
+      if (aRuns.length != bRuns.length) return false;
+      for (var r = 0; r < aRuns.length; r++) {
+        final aPts = aRuns[r];
+        final bPts = bRuns[r];
+        if (aPts.length != bPts.length) return false;
+        for (var p = 0; p < aPts.length; p++) {
+          if (aPts[p] != bPts[p]) return false;
+        }
+      }
+    }
+    return true;
+  }
+}
+
+class _TooltipIndicatorPainter extends CustomPainter {
+  _TooltipIndicatorPainter({
+    required this.anchorX,
+    required this.items,
+    required this.dotBorderColor,
+  });
+
+  final double anchorX;
+  final List<({String label, Color color, double x, double y, double value})>
+  items;
+  final Color dotBorderColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final linePaint = Paint()
+      ..color = const Color(0xFF585B5E).withValues(alpha: 0.35)
+      ..strokeWidth = 1.0;
+    canvas.drawLine(
+      Offset(anchorX, 0),
+      Offset(anchorX, size.height),
+      linePaint,
+    );
+
+    final borderPaint = Paint()
+      ..color = dotBorderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    for (final item in items) {
+      final center = Offset(item.x, item.y);
+      canvas.drawCircle(center, 4.0, Paint()..color = item.color);
+      canvas.drawCircle(center, 4.0, borderPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TooltipIndicatorPainter old) {
+    if (old.anchorX != anchorX ||
+        old.dotBorderColor != dotBorderColor ||
+        old.items.length != items.length) {
+      return true;
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (old.items[i] != items[i]) return true;
+    }
+    return false;
+  }
+}
+
+class _TooltipLayoutDelegate extends SingleChildLayoutDelegate {
+  const _TooltipLayoutDelegate({required this.anchorX, required this.anchorY});
+
+  final double anchorX;
+  final double anchorY;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxX = math.max(0.0, size.width - childSize.width);
+    final maxY = math.max(0.0, size.height - childSize.height);
+    final dx = (anchorX - childSize.width / 2).clamp(0.0, maxX);
+    var dy = anchorY - childSize.height - 10;
+    if (dy < 0) dy = anchorY + 10;
+    dy = dy.clamp(0.0, maxY);
+    return Offset(dx, dy);
+  }
+
+  @override
+  bool shouldRelayout(_TooltipLayoutDelegate old) =>
+      old.anchorX != anchorX || old.anchorY != anchorY;
 }
