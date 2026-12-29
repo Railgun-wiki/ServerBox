@@ -161,6 +161,69 @@ void main() {
       expect(slidingChartOffsetX(double.nan, 0.0), 0.0);
     });
 
+    test('slidingTrackSpacing uses fixed slot width (plotWidth / (slotCount - 2))', () {
+      expect(slidingTrackSpacing(980, slotCount: 100), closeTo(10.0, 1e-6));
+      expect(slidingTrackSpacing(300, slotCount: 4), closeTo(150.0, 1e-6));
+      expect(slidingTrackSpacing(0, slotCount: 100), 0.0);
+    });
+
+    test('splitSlidingTrackRuns right-aligns samples at constant -1 stride', () {
+      final runs = splitSlidingTrackRuns(
+        const [10, 20, null, 40, 50],
+        sampleCount: 5,
+      );
+      expect(runs, const [
+        [Offset(-4, 10), Offset(-3, 20)],
+        [Offset(-1, 40), Offset(0, 50)],
+      ]);
+
+      final withBreaks = splitSlidingTrackRuns(
+        const [10, 20, 30, 40],
+        sampleCount: 4,
+        breaks: const {2},
+      );
+      expect(withBreaks, const [
+        [Offset(-3, 10), Offset(-2, 20)],
+        [Offset(-1, 30), Offset(0, 40)],
+      ]);
+    });
+
+    test('estimateSlidingIntervalMs follows actual sample cadence and snaps on change', () {
+      // Follows 1s agent timestamps even when fallback is 3s.
+      expect(
+        estimateSlidingIntervalMs(
+          times: const [1000, 2000, 3000, 4000],
+          fallbackSeconds: 3,
+        ),
+        closeTo(1000.0, 1e-6),
+      );
+      // Median resists a single jittery sample.
+      expect(
+        estimateSlidingIntervalMs(
+          times: const [1000, 2000, 3000, 6500, 7500, 8500],
+          fallbackSeconds: 3,
+        ),
+        closeTo(1000.0, 1e-6),
+      );
+      // Snaps immediately when cadence changes significantly (e.g. 1s -> 5s).
+      expect(
+        estimateSlidingIntervalMs(
+          times: const [1000, 6000, 11000, 16000],
+          fallbackSeconds: 3,
+          previousEstimateMs: 1000.0,
+        ),
+        closeTo(5000.0, 1e-6),
+      );
+      // Falls back to configured interval when no timestamps exist.
+      expect(
+        estimateSlidingIntervalMs(
+          times: const [],
+          fallbackSeconds: 5,
+        ),
+        closeTo(5000.0, 1e-6),
+      );
+    });
+
     test('computeSlidingSpacing uses 1-sample lead-in bleed (width / (n - 2))', () {
       // 4 evenly-spaced samples -> effective span is 2 intervals -> spacing = 300 / 2 = 150.
       final spacing = computeSlidingSpacing(
@@ -349,6 +412,74 @@ void main() {
 
       // End of interval -> lands at 0.0.
       await tester.pump(const Duration(milliseconds: 1600));
+      expect(currentTranslateX(), closeTo(0.0, 1e-6));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('sliding=true syncs duration to 1s sample cadence and preserves phase on early arrival', (
+      tester,
+    ) async {
+      await getIt.reset();
+      MetricChartSpec buildSpec(List<double?> vals, List<int> times) =>
+          MetricChartSpec(
+            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
+            times: times,
+            window: (from: times.first, to: times.last),
+            format: (v) => '${v.toStringAsFixed(0)}%',
+            smooth: true,
+            sliding: true,
+          );
+
+      double currentTranslateX() {
+        final finder = find.descendant(
+          of: find.byType(MetricChart),
+          matching: find.byType(Transform),
+        );
+        return tester.widget<Transform>(finder.first).transform.storage[12];
+      }
+
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(buildSpec(const [10, 20, 30], const [1000, 2000, 3000])),
+        ),
+      );
+      await tester.pump();
+      expect(currentTranslateX(), 0.0);
+
+      // Push a 1s sample -> starts at +1*spacing (fixed slot width).
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            buildSpec(const [10, 20, 30, 40], const [1000, 2000, 3000, 4000]),
+          ),
+        ),
+      );
+      await tester.pump();
+      final oneStepDx = currentTranslateX();
+      expect(oneStepDx, greaterThan(0.0));
+
+      // After 500ms (half of 1s cadence, NOT 3s fallback) -> halfway through.
+      await tester.pump(const Duration(milliseconds: 500));
+      final halfDx = currentTranslateX();
+      expect(halfDx, closeTo(oneStepDx * 0.5, 0.25));
+
+      // Early arrival at 500ms -> continues from 1*spacing + remaining (1.5*spacing)
+      // instead of snapping back to 1*spacing.
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            buildSpec(
+              const [10, 20, 30, 40, 50],
+              const [1000, 2000, 3000, 4000, 5000],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(currentTranslateX(), closeTo(oneStepDx + halfDx, 0.25));
+
+      // Finishes cleanly within ~1s.
+      await tester.pump(const Duration(milliseconds: 1100));
       expect(currentTranslateX(), closeTo(0.0, 1e-6));
       expect(tester.takeException(), isNull);
     });

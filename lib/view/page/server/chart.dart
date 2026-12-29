@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/setting.dart';
@@ -935,9 +936,45 @@ List<List<Offset>> splitChartRuns(
   return runs;
 }
 
-/// Builds a Mission Center-style horizontal-tangent cubic Bézier path through
-/// [points], strictly bounded within `[min(y0, y1), max(y0, y1)]` on every
-/// segment so curves never overshoot local extrema.
+/// Splits [values] into contiguous runs indexed against a Mission Center-style
+/// right-aligned fixed-stride sliding track (`x = i - (sampleCount - 1)`),
+/// where the newest sample always sits at `0.0` and older samples step left by
+/// `-1.0` per slot so existing points never rescale when new samples arrive.
+List<List<Offset>> splitSlidingTrackRuns(
+  List<double?> values, {
+  required int sampleCount,
+  Set<int> breaks = const {},
+}) {
+  final runs = <List<Offset>>[];
+  if (sampleCount <= 0) return runs;
+  final length = math.min(values.length, sampleCount);
+  final lastIndex = sampleCount - 1;
+  var current = <Offset>[];
+  var broken = false;
+  for (var i = 0; i < length; i++) {
+    broken = broken || breaks.contains(i);
+    final v = values[i];
+    if (v == null || !v.isFinite) {
+      if (current.isNotEmpty) {
+        runs.add(current);
+        current = <Offset>[];
+      }
+      continue;
+    }
+    if (broken && current.isNotEmpty) {
+      runs.add(current);
+      current = <Offset>[];
+    }
+    broken = false;
+    current.add(Offset((i - lastIndex).toDouble(), v));
+  }
+  if (current.isNotEmpty) runs.add(current);
+  return runs;
+}
+
+/// Builds a horizontal-tangent cubic Bézier path through [points], strictly
+/// bounded within `[min(y0, y1), max(y0, y1)]` on every segment so curves
+/// never overshoot local extrema.
 Path buildSmoothChartPath(List<Offset> points) {
   final path = Path();
   if (points.isEmpty) return path;
@@ -962,12 +999,100 @@ Path buildStraightChartPath(List<Offset> points) {
   return path;
 }
 
-/// Computes horizontal translation for sliding chart frames: `+spacing` at
-/// `progress == 0.0` so the incoming segment stays clipped on the right, and
+/// Computes horizontal translation for sliding chart frames: `+spacing * steps`
+/// at `progress == 0.0` so the incoming segment stays clipped on the right, and
 /// `0.0` at `progress == 1.0`.
-double slidingChartOffsetX(double spacing, double progress) {
-  if (!spacing.isFinite || spacing <= 0) return 0.0;
-  return spacing * (1.0 - progress.clamp(0.0, 1.0));
+double slidingChartOffsetX(
+  double spacing,
+  double progress, {
+  double steps = 1.0,
+}) {
+  if (!spacing.isFinite || spacing <= 0 || !steps.isFinite || steps <= 0) {
+    return 0.0;
+  }
+  return spacing * steps * (1.0 - progress.clamp(0.0, 1.0));
+}
+
+/// Computes the fixed per-sample pixel spacing for a right-aligned sliding
+/// track with [slotCount] total slots (`plotWidth / (slotCount - 2)`), keeping
+/// one lead-in bleed sample off the left edge once the buffer is full.
+double slidingTrackSpacing(
+  double plotWidth, {
+  int slotCount = StatusHistory.capacity,
+}) {
+  if (!plotWidth.isFinite || plotWidth <= 0) return 0.0;
+  final visibleIntervals = math.max(1, slotCount - 2);
+  return plotWidth / visibleIntervals;
+}
+
+/// Estimates the live sample cadence in milliseconds from recent sample
+/// timestamps and local arrival timing, falling back to [fallbackSeconds] when
+/// no valid intervals are available.
+double estimateSlidingIntervalMs({
+  required List<int> times,
+  required int fallbackSeconds,
+  int? measuredArrivalMs,
+  double? previousEstimateMs,
+}) {
+  const minMs = 250.0;
+  const maxMs = 60000.0;
+  final fallbackMs = ((fallbackSeconds > 0
+              ? fallbackSeconds
+              : Defaults.updateInterval) *
+          1000)
+      .toDouble()
+      .clamp(minMs, maxMs);
+
+  double? sampleMedianMs;
+  if (times.length >= 2) {
+    final diffs = <double>[];
+    final start = math.max(1, times.length - 5);
+    for (var i = start; i < times.length; i++) {
+      final dt = (times[i] - times[i - 1]).toDouble();
+      if (dt >= minMs && dt <= maxMs) {
+        diffs.add(dt);
+      }
+    }
+    if (diffs.isNotEmpty) {
+      diffs.sort();
+      final mid = diffs.length ~/ 2;
+      sampleMedianMs = diffs.length.isOdd
+          ? diffs[mid]
+          : (diffs[mid - 1] + diffs[mid]) / 2.0;
+    }
+  }
+
+  final validArrival = measuredArrivalMs != null &&
+          measuredArrivalMs >= minMs &&
+          measuredArrivalMs <= maxMs
+      ? measuredArrivalMs.toDouble()
+      : null;
+
+  double? targetMs;
+  if (sampleMedianMs != null && validArrival != null) {
+    final ratio = validArrival / sampleMedianMs;
+    targetMs = (ratio >= 0.5 && ratio <= 2.0)
+        ? sampleMedianMs * 0.5 + validArrival * 0.5
+        : sampleMedianMs;
+  } else {
+    targetMs = sampleMedianMs ?? validArrival;
+  }
+
+  if (targetMs == null) {
+    return (previousEstimateMs ?? fallbackMs).clamp(minMs, maxMs);
+  }
+
+  if (previousEstimateMs == null || !previousEstimateMs.isFinite) {
+    return targetMs.clamp(minMs, maxMs);
+  }
+
+  // Snap quickly when the cadence genuinely changes (e.g. user changed update
+  // interval or switched between an SSH host and a faster/slower agent).
+  final changeRatio = targetMs / previousEstimateMs;
+  if (changeRatio > 1.35 || changeRatio < 0.74) {
+    return targetMs.clamp(minMs, maxMs);
+  }
+  return (previousEstimateMs * 0.6 + targetMs * 0.4).clamp(minMs, maxMs);
 }
 
 /// Returns the horizontal width in X-axis units of the newest sample interval.
@@ -1065,6 +1190,7 @@ class _SmoothSlidingChart extends StatefulWidget {
 class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     with SingleTickerProviderStateMixin {
   late final AnimationController _slideCtrl;
+  final Stopwatch _arrivalWatch = Stopwatch();
   late List<List<List<Offset>>> _seriesRuns;
   late double _bottom;
   late double _top;
@@ -1072,19 +1198,29 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
   late double _gutter;
   late double _minX;
   late double _maxX;
-  late double _sampleStepX;
+  late int _sampleCount;
+  late int _slotCount;
+  late bool _useSlidingTrack;
+  double? _estimatedIntervalMs;
+  int _lastConfiguredIntervalSec = Defaults.updateInterval;
+  double _slideStartSteps = 0.0;
   bool _reduceMotion = false;
   double? _pointerLocalX;
 
   @override
   void initState() {
     super.initState();
+    _lastConfiguredIntervalSec = _configuredIntervalSeconds();
+    _recomputeMetrics();
+    _estimatedIntervalMs = estimateSlidingIntervalMs(
+      times: widget.times,
+      fallbackSeconds: _lastConfiguredIntervalSec,
+    );
     _slideCtrl = AnimationController(
       vsync: this,
-      duration: _slidingDuration(),
+      duration: Duration(milliseconds: _estimatedIntervalMs!.round()),
       value: 1.0,
     );
-    _recomputeMetrics();
   }
 
   @override
@@ -1094,38 +1230,78 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     _reduceMotion = getIt.isRegistered<SettingStore>()
         ? Stores.setting.motionPref.fetch().reduces(system: systemReduce)
         : systemReduce;
-    if (!_canAnimateSliding() && _slideCtrl.value != 1.0) {
-      _slideCtrl.value = 1.0;
+    if (!_canAnimateSliding()) {
+      _resetSlidingAnimation();
     }
   }
 
   @override
   void didUpdateWidget(_SmoothSlidingChart old) {
     super.didUpdateWidget(old);
+    final configuredSecs = _configuredIntervalSeconds();
+    if (configuredSecs != _lastConfiguredIntervalSec) {
+      _lastConfiguredIntervalSec = configuredSecs;
+      _estimatedIntervalMs = null;
+      _arrivalWatch.reset();
+    }
+
     _recomputeMetrics();
-    if (!_canAnimateSliding()) {
-      if (_slideCtrl.value != 1.0) {
-        _slideCtrl.value = 1.0;
-      }
+    if (!_canAnimateSliding() || !_useSlidingTrack) {
+      _resetSlidingAnimation();
       return;
     }
-    if (_didNewLiveSampleArrive(old)) {
-      _slideCtrl.duration = _slidingDuration();
+
+    final newSteps = _countNewLiveSamples(old);
+    if (newSteps > 0) {
+      final measuredMs = _arrivalWatch.isRunning
+          ? _arrivalWatch.elapsedMilliseconds
+          : null;
+      _arrivalWatch
+        ..reset()
+        ..start();
+      _estimatedIntervalMs = estimateSlidingIntervalMs(
+        times: widget.times,
+        fallbackSeconds: configuredSecs,
+        measuredArrivalMs: measuredMs,
+        previousEstimateMs: _estimatedIntervalMs,
+      );
+      final remainingSteps = _slideStartSteps * (1.0 - _slideCtrl.value);
+      _slideStartSteps = (newSteps + remainingSteps).clamp(0.0, 3.0);
+      _slideCtrl.duration = Duration(
+        milliseconds: _estimatedIntervalMs!.round(),
+      );
       _slideCtrl.forward(from: 0.0);
+    } else if (_didDatasetReset(old)) {
+      _resetSlidingAnimation();
+      _estimatedIntervalMs = estimateSlidingIntervalMs(
+        times: widget.times,
+        fallbackSeconds: configuredSecs,
+      );
     }
   }
 
   @override
   void dispose() {
+    _arrivalWatch.stop();
     _slideCtrl.dispose();
     super.dispose();
   }
 
-  Duration _slidingDuration() {
+  void _resetSlidingAnimation() {
+    _slideStartSteps = 0.0;
+    _arrivalWatch
+      ..stop()
+      ..reset();
+    if (_slideCtrl.isAnimating || _slideCtrl.value != 1.0) {
+      _slideCtrl.value = 1.0;
+    }
+  }
+
+  int _configuredIntervalSeconds() {
     final secs = getIt.isRegistered<SettingStore>()
         ? Stores.setting.serverStatusUpdateInterval.fetch()
         : Defaults.updateInterval;
-    return Duration(seconds: secs > 0 ? secs : Defaults.updateInterval);
+    return secs > 0 ? secs : Defaults.updateInterval;
   }
 
   bool _canAnimateSliding() =>
@@ -1135,43 +1311,108 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
       !_reduceMotion &&
       !Scrollable.recommendDeferredLoadingForContext(context);
 
-  bool _didNewLiveSampleArrive(_SmoothSlidingChart old) {
-    if (widget.bands.isNotEmpty) return false;
-    if (widget.times.isNotEmpty && old.times.isNotEmpty) {
-      if (widget.window != null && widget.window!.to > widget.times.last) {
-        return false;
-      }
-      if (widget.times.length < 2) return false;
-      final newLast = widget.times.last;
-      final oldLast = old.times.last;
-      final newFirst = widget.times.first;
-      final oldFirst = old.times.first;
-      return newLast > oldLast && newFirst >= oldFirst && newFirst <= oldLast;
+  bool _didDatasetReset(_SmoothSlidingChart old) {
+    if (widget.series.length != old.series.length) return true;
+    if (widget.series.isNotEmpty &&
+        old.series.isNotEmpty &&
+        widget.series.first.label != old.series.first.label) {
+      return true;
     }
-    if (widget.times.isEmpty && old.times.isEmpty) {
-      if (widget.series.isEmpty || old.series.isEmpty) return false;
-      if (widget.series.length != old.series.length ||
-          widget.series.first.label != old.series.first.label) {
-        return false;
-      }
-      final oldVals = old.series.first.values;
-      final newVals = widget.series.first.values;
-      if (newVals.length < 2) return false;
-      if (newVals.length == oldVals.length + 1) return true;
-      if (newVals.length == oldVals.length &&
-          newVals.first == oldVals[1] &&
-          newVals[newVals.length - 2] == oldVals.last) {
+    if (widget.times.isNotEmpty && old.times.isNotEmpty) {
+      if (widget.times.last < old.times.last ||
+          widget.times.first < old.times.first) {
         return true;
       }
     }
     return false;
   }
 
+  int _countNewLiveSamples(_SmoothSlidingChart old) {
+    if (widget.bands.isNotEmpty || widget.breaks.isNotEmpty) return 0;
+    if (widget.series.isEmpty || old.series.isEmpty) return 0;
+    if (widget.series.length != old.series.length ||
+        widget.series.first.label != old.series.first.label) {
+      return 0;
+    }
+
+    if (widget.times.isNotEmpty && old.times.isNotEmpty) {
+      if (widget.window != null && widget.window!.to > widget.times.last) {
+        return 0;
+      }
+      if (widget.times.length < 2) return 0;
+      final oldLast = old.times.last;
+      final newLast = widget.times.last;
+      if (newLast <= oldLast) return 0;
+      for (var i = widget.times.length - 2; i >= 0; i--) {
+        if (widget.times[i] == oldLast) {
+          return (widget.times.length - 1) - i;
+        }
+        if (widget.times[i] < oldLast) break;
+      }
+      return 0;
+    }
+
+    if (widget.times.isEmpty && old.times.isEmpty) {
+      final oldVals = old.series.first.values;
+      final newVals = widget.series.first.values;
+      if (newVals.length < 2) return 0;
+      if (newVals.length > oldVals.length) {
+        return newVals.length - oldVals.length;
+      }
+      if (newVals.length == oldVals.length &&
+          newVals.first == oldVals[1] &&
+          newVals[newVals.length - 2] == oldVals.last) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  int _computeSampleCount() {
+    var maxLen = 0;
+    for (final s in widget.series) {
+      if (s.values.length > maxLen) maxLen = s.values.length;
+    }
+    if (widget.times.isNotEmpty) {
+      return math.min(maxLen, widget.times.length);
+    }
+    return maxLen;
+  }
+
+  bool _shouldUseSlidingTrack(int sampleCount) {
+    if (!widget.sliding ||
+        widget.axis < 1 ||
+        widget.bands.isNotEmpty ||
+        widget.breaks.isNotEmpty) {
+      return false;
+    }
+    if (sampleCount < 2) return false;
+    if (widget.window != null &&
+        widget.times.isNotEmpty &&
+        widget.window!.to > widget.times.last) {
+      return false;
+    }
+    return true;
+  }
+
   void _recomputeMetrics() {
-    _seriesRuns = [
-      for (final s in widget.series)
-        splitChartRuns(s.values, widget.times, breaks: widget.breaks),
-    ];
+    _sampleCount = _computeSampleCount();
+    _useSlidingTrack = _shouldUseSlidingTrack(_sampleCount);
+    _slotCount = math.max(StatusHistory.capacity, _sampleCount);
+
+    _seriesRuns = _useSlidingTrack
+        ? [
+            for (final s in widget.series)
+              splitSlidingTrackRuns(
+                s.values,
+                sampleCount: _sampleCount,
+                breaks: widget.breaks,
+              ),
+          ]
+        : [
+            for (final s in widget.series)
+              splitChartRuns(s.values, widget.times, breaks: widget.breaks),
+          ];
 
     var peak = double.negativeInfinity;
     var trough = double.infinity;
@@ -1207,6 +1448,12 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     _interval = scale.interval;
     _gutter = axisWidth(_bottom, _top, _interval, widget.format) * widget.axis;
 
+    if (_useSlidingTrack) {
+      _minX = -math.max(1, _slotCount - 2).toDouble();
+      _maxX = 0.0;
+      return;
+    }
+
     final w = widget.window;
     if (w != null && w.to > w.from) {
       _minX = w.from.toDouble();
@@ -1221,25 +1468,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
       _minX = 0;
       _maxX = 1;
     }
-    _sampleStepX = latestSampleStepX(
-      seriesRuns: _seriesRuns,
-      times: widget.times,
-    );
   }
-
-  bool get _useSlidingBleed {
-    if (!widget.sliding || widget.axis < 1 || widget.bands.isNotEmpty) {
-      return false;
-    }
-    if (widget.window != null &&
-        widget.times.isNotEmpty &&
-        widget.window!.to > widget.times.last) {
-      return false;
-    }
-    return _sampleStepX > 0 && (_maxX - _minX) > _sampleStepX;
-  }
-
-  double get _plotMinX => _useSlidingBleed ? _minX + _sampleStepX : _minX;
 
   void _setPointerX(double? x) {
     if (_pointerLocalX == x) return;
@@ -1340,16 +1569,9 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
           return UIs.placeholder;
         }
         final plotWidth = math.max(1.0, totalWidth - _gutter);
-        final useBleed = _useSlidingBleed;
-        final plotMinX = _plotMinX;
-        final spacing = useBleed
-            ? computeSlidingSpacing(
-                plotWidth: plotWidth,
-                minX: _minX,
-                maxX: _maxX,
-                seriesRuns: _seriesRuns,
-                times: widget.times,
-              )
+        final useTrack = _useSlidingTrack;
+        final spacing = useTrack
+            ? slidingTrackSpacing(plotWidth, slotCount: _slotCount)
             : 0.0;
 
         final plotLayer = RepaintBoundary(
@@ -1357,7 +1579,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
             painter: _PlotCurvePainter(
               series: widget.series,
               seriesRuns: _seriesRuns,
-              minX: plotMinX,
+              minX: _minX,
               maxX: _maxX,
               bottom: _bottom,
               top: _top,
@@ -1372,13 +1594,17 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
         final interactive = widget.axis >= 1;
 
         final Widget slidingPlot = ClipRect(
-          clipper: _PlotClipper(clipHorizontal: useBleed),
+          clipper: _PlotClipper(clipHorizontal: useTrack),
           child: widget.sliding
               ? AnimatedBuilder(
                   animation: _slideCtrl,
                   child: plotLayer,
                   builder: (context, child) {
-                    final dx = slidingChartOffsetX(spacing, _slideCtrl.value);
+                    final dx = slidingChartOffsetX(
+                      spacing,
+                      _slideCtrl.value,
+                      steps: _slideStartSteps,
+                    );
                     return Transform.translate(
                       offset: Offset(dx, 0),
                       child: child,
@@ -1440,17 +1666,18 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
                         : AnimatedBuilder(
                             animation: _slideCtrl,
                             builder: (context, _) {
-                              final slideDx = useBleed
+                              final slideDx = useTrack
                                   ? slidingChartOffsetX(
                                       spacing,
                                       _slideCtrl.value,
+                                      steps: _slideStartSteps,
                                     )
                                   : 0.0;
                               final tooltip = _resolveTooltip(
                                 _pointerLocalX!,
                                 plotWidth,
                                 totalHeight,
-                                plotMinX: plotMinX,
+                                plotMinX: _minX,
                                 slideDx: slideDx,
                               );
                               if (tooltip == null) {
