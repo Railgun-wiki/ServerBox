@@ -206,9 +206,8 @@ class MetricChart extends StatelessWidget {
           sliding: sliding,
         );
       }
-      return ValueListenableBuilder<bool>(
-        valueListenable: Stores.setting.smoothChart.listenable(),
-        builder: (context, smooth, _) => _buildChart(
+      return Stores.setting.smoothChart.listenable().listenVal(
+        (smooth) => _buildChart(
           context,
           activeSeries: activeSeries,
           activeSpots: activeSpots,
@@ -222,10 +221,7 @@ class MetricChart extends StatelessWidget {
     if (!listenSliding) {
       return wrapSmooth(spec.sliding ?? false);
     }
-    return ValueListenableBuilder<bool>(
-      valueListenable: Stores.setting.slidingChart.listenable(),
-      builder: (context, sliding, _) => wrapSmooth(sliding),
-    );
+    return Stores.setting.slidingChart.listenable().listenVal(wrapSmooth);
   }
 
   Widget _buildChart(
