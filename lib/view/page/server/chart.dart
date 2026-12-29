@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/data/model/app/motion.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/res/default.dart';
@@ -192,31 +194,37 @@ class MetricChart extends StatelessWidget {
     final hasStore = getIt.isRegistered<SettingStore>();
     final listenSmooth = spec.smooth == null && hasStore;
     final listenSliding = spec.sliding == null && hasStore;
-    if (!listenSmooth && !listenSliding) {
-      return _buildChart(
-        context,
-        activeSeries: activeSeries,
-        activeSpots: activeSpots,
-        breaks: breaks,
-        smooth: spec.smooth ?? false,
-        sliding: spec.sliding ?? false,
+
+    Widget wrapSmooth(bool sliding) {
+      if (!listenSmooth) {
+        return _buildChart(
+          context,
+          activeSeries: activeSeries,
+          activeSpots: activeSpots,
+          breaks: breaks,
+          smooth: spec.smooth ?? false,
+          sliding: sliding,
+        );
+      }
+      return ValueListenableBuilder<bool>(
+        valueListenable: Stores.setting.smoothChart.listenable(),
+        builder: (context, smooth, _) => _buildChart(
+          context,
+          activeSeries: activeSeries,
+          activeSpots: activeSpots,
+          breaks: breaks,
+          smooth: smooth,
+          sliding: sliding,
+        ),
       );
     }
 
-    final listenable = Listenable.merge([
-      if (listenSmooth) Stores.setting.smoothChart.listenable(),
-      if (listenSliding) Stores.setting.slidingChart.listenable(),
-    ]);
-    return ListenableBuilder(
-      listenable: listenable,
-      builder: (context, _) => _buildChart(
-        context,
-        activeSeries: activeSeries,
-        activeSpots: activeSpots,
-        breaks: breaks,
-        smooth: spec.smooth ?? Stores.setting.smoothChart.fetch(),
-        sliding: spec.sliding ?? Stores.setting.slidingChart.fetch(),
-      ),
+    if (!listenSliding) {
+      return wrapSmooth(spec.sliding ?? false);
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: Stores.setting.slidingChart.listenable(),
+      builder: (context, sliding, _) => wrapSmooth(sliding),
     );
   }
 
@@ -904,8 +912,9 @@ Widget buildBandedChart(
   );
 }
 
-/// Splits [values] into contiguous runs of finite samples, breaking on `null`,
-/// non-finite entries, or sample indices in [breaks] so gaps are never bridged.
+/// Splits [values] into contiguous runs of finite samples, skipping `null` and
+/// non-finite entries to match [HistorySeries.spotsAgainst], and breaking only
+/// on sample indices in [breaks].
 List<List<Offset>> splitChartRuns(
   List<double?> values,
   List<int> times, {
@@ -914,16 +923,13 @@ List<List<Offset>> splitChartRuns(
   final runs = <List<Offset>>[];
   var current = <Offset>[];
   var broken = false;
-  for (var i = 0; i < values.length; i++) {
+  final length = times.isEmpty
+      ? values.length
+      : math.min(values.length, times.length);
+  for (var i = 0; i < length; i++) {
     broken = broken || breaks.contains(i);
     final v = values[i];
-    if (v == null || !v.isFinite || (times.isNotEmpty && i >= times.length)) {
-      if (current.isNotEmpty) {
-        runs.add(current);
-        current = <Offset>[];
-      }
-      continue;
-    }
+    if (v == null || !v.isFinite) continue;
     if (broken && current.isNotEmpty) {
       runs.add(current);
       current = <Offset>[];
@@ -954,13 +960,7 @@ List<List<Offset>> splitSlidingTrackRuns(
   for (var i = 0; i < length; i++) {
     broken = broken || breaks.contains(i);
     final v = values[i];
-    if (v == null || !v.isFinite) {
-      if (current.isNotEmpty) {
-        runs.add(current);
-        current = <Offset>[];
-      }
-      continue;
-    }
+    if (v == null || !v.isFinite) continue;
     if (broken && current.isNotEmpty) {
       runs.add(current);
       current = <Offset>[];
@@ -1013,16 +1013,23 @@ double slidingChartOffsetX(
   return spacing * steps * (1.0 - progress.clamp(0.0, 1.0));
 }
 
+/// Maximum accumulated sample steps a sliding chart animation can lag by.
+const kSlidingMaxSteps = 3;
+
+int _slidingVisibleIntervals(int slotCount) {
+  final bleedSlots = math.min(kSlidingMaxSteps, math.max(1, slotCount - 2));
+  return math.max(1, slotCount - 1 - bleedSlots);
+}
+
 /// Computes the fixed per-sample pixel spacing for a right-aligned sliding
-/// track with [slotCount] total slots (`plotWidth / (slotCount - 2)`), keeping
-/// one lead-in bleed sample off the left edge once the buffer is full.
+/// track with [slotCount] total slots, keeping [kSlidingMaxSteps] lead-in
+/// bleed samples off the left edge once the buffer is full.
 double slidingTrackSpacing(
   double plotWidth, {
   int slotCount = StatusHistory.capacity,
 }) {
   if (!plotWidth.isFinite || plotWidth <= 0) return 0.0;
-  final visibleIntervals = math.max(1, slotCount - 2);
-  return plotWidth / visibleIntervals;
+  return plotWidth / _slidingVisibleIntervals(slotCount);
 }
 
 /// Estimates the live sample cadence in milliseconds from recent sample
@@ -1095,59 +1102,6 @@ double estimateSlidingIntervalMs({
   return (previousEstimateMs * 0.6 + targetMs * 0.4).clamp(minMs, maxMs);
 }
 
-/// Returns the horizontal width in X-axis units of the newest sample interval.
-double latestSampleStepX({
-  required List<List<List<Offset>>> seriesRuns,
-  List<int> times = const [],
-}) {
-  if (times.length >= 2) {
-    final dx = (times.last - times[times.length - 2]).toDouble();
-    return dx.isFinite && dx > 0 ? dx : 0.0;
-  }
-  double? lastX;
-  double? prevX;
-  for (final runs in seriesRuns) {
-    for (final run in runs) {
-      for (final pt in run) {
-        if (lastX == null || pt.dx > lastX) {
-          if (lastX != null) prevX = lastX;
-          lastX = pt.dx;
-        } else if (pt.dx < lastX && (prevX == null || pt.dx > prevX)) {
-          prevX = pt.dx;
-        }
-      }
-    }
-  }
-  if (lastX == null || prevX == null) return 0.0;
-  final dx = lastX - prevX;
-  return dx.isFinite && dx > 0 ? dx : 0.0;
-}
-
-/// Computes the horizontal pixel width of the newest sample interval using
-/// Mission Center's 1-sample lead-in bleed (`plotMinX = minX + dx`,
-/// `spacing = plotWidth * dx / (maxX - plotMinX)`), so translating by
-/// [slidingChartOffsetX] keeps both left and right edges seamlessly filled
-/// throughout `progress` in `[0.0, 1.0]`.
-double computeSlidingSpacing({
-  required double plotWidth,
-  required double minX,
-  required double maxX,
-  required List<List<List<Offset>>> seriesRuns,
-  List<int> times = const [],
-}) {
-  final spanX = maxX - minX;
-  if (!plotWidth.isFinite ||
-      plotWidth <= 0 ||
-      !spanX.isFinite ||
-      spanX <= 0) {
-    return 0.0;
-  }
-  final dx = latestSampleStepX(seriesRuns: seriesRuns, times: times);
-  if (dx <= 0 || spanX <= dx) return 0.0;
-  final effectiveSpan = spanX - dx;
-  return (plotWidth * dx / effectiveSpan).clamp(0.0, plotWidth);
-}
-
 class _SmoothSlidingChart extends StatefulWidget {
   const _SmoothSlidingChart({
     required this.series,
@@ -1206,11 +1160,16 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
   double _slideStartSteps = 0.0;
   bool _reduceMotion = false;
   double? _pointerLocalX;
+  ValueListenable<MotionPref>? _motionListenable;
 
   @override
   void initState() {
     super.initState();
     _lastConfiguredIntervalSec = _configuredIntervalSeconds();
+    if (getIt.isRegistered<SettingStore>()) {
+      _motionListenable = Stores.setting.motionPref.listenable()
+        ..addListener(_onMotionPrefChanged);
+    }
     _recomputeMetrics();
     _estimatedIntervalMs = estimateSlidingIntervalMs(
       times: widget.times,
@@ -1223,13 +1182,34 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     );
   }
 
+  bool _readReduceMotion() {
+    final systemReduce = context.reduceMotion;
+    return getIt.isRegistered<SettingStore>()
+        ? Stores.setting.motionPref.fetch().reduces(system: systemReduce)
+        : systemReduce;
+  }
+
+  void _onMotionPrefChanged() {
+    if (!mounted) return;
+    final nextReduce = _readReduceMotion();
+    if (nextReduce == _reduceMotion) return;
+    setState(() {
+      _reduceMotion = nextReduce;
+      _recomputeMetrics();
+      if (!_canAnimateSliding()) {
+        _resetSlidingAnimation();
+      }
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final systemReduce = context.reduceMotion;
-    _reduceMotion = getIt.isRegistered<SettingStore>()
-        ? Stores.setting.motionPref.fetch().reduces(system: systemReduce)
-        : systemReduce;
+    final nextReduce = _readReduceMotion();
+    if (nextReduce != _reduceMotion) {
+      _reduceMotion = nextReduce;
+      _recomputeMetrics();
+    }
     if (!_canAnimateSliding()) {
       _resetSlidingAnimation();
     }
@@ -1266,12 +1246,19 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
         previousEstimateMs: _estimatedIntervalMs,
       );
       final remainingSteps = _slideStartSteps * (1.0 - _slideCtrl.value);
-      _slideStartSteps = (newSteps + remainingSteps).clamp(0.0, 3.0);
+      _slideStartSteps = (newSteps + remainingSteps).clamp(
+        0.0,
+        kSlidingMaxSteps.toDouble(),
+      );
       _slideCtrl.duration = Duration(
         milliseconds: _estimatedIntervalMs!.round(),
       );
       _slideCtrl.forward(from: 0.0);
-    } else if (_didDatasetReset(old)) {
+    } else if (_didDatasetReset(old) ||
+        (widget.times.isNotEmpty &&
+            old.times.isNotEmpty &&
+            (widget.times.last != old.times.last ||
+                widget.times.first != old.times.first))) {
       _resetSlidingAnimation();
       _estimatedIntervalMs = estimateSlidingIntervalMs(
         times: widget.times,
@@ -1282,6 +1269,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
 
   @override
   void dispose() {
+    _motionListenable?.removeListener(_onMotionPrefChanged);
     _arrivalWatch.stop();
     _slideCtrl.dispose();
     super.dispose();
@@ -1311,13 +1299,17 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
       !_reduceMotion &&
       !Scrollable.recommendDeferredLoadingForContext(context);
 
-  bool _didDatasetReset(_SmoothSlidingChart old) {
-    if (widget.series.length != old.series.length) return true;
-    if (widget.series.isNotEmpty &&
-        old.series.isNotEmpty &&
-        widget.series.first.label != old.series.first.label) {
-      return true;
+  bool _sameSeriesLabels(List<HistorySeries> a, List<HistorySeries> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].label != b[i].label) return false;
     }
+    return true;
+  }
+
+  bool _didDatasetReset(_SmoothSlidingChart old) {
+    if (!_sameSeriesLabels(widget.series, old.series)) return true;
+    if (widget.times.isNotEmpty != old.times.isNotEmpty) return true;
     if (widget.times.isNotEmpty && old.times.isNotEmpty) {
       if (widget.times.last < old.times.last ||
           widget.times.first < old.times.first) {
@@ -1330,10 +1322,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
   int _countNewLiveSamples(_SmoothSlidingChart old) {
     if (widget.bands.isNotEmpty || widget.breaks.isNotEmpty) return 0;
     if (widget.series.isEmpty || old.series.isEmpty) return 0;
-    if (widget.series.length != old.series.length ||
-        widget.series.first.label != old.series.first.label) {
-      return 0;
-    }
+    if (!_sameSeriesLabels(widget.series, old.series)) return 0;
 
     if (widget.times.isNotEmpty && old.times.isNotEmpty) {
       if (widget.window != null && widget.window!.to > widget.times.last) {
@@ -1353,16 +1342,31 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     }
 
     if (widget.times.isEmpty && old.times.isEmpty) {
-      final oldVals = old.series.first.values;
-      final newVals = widget.series.first.values;
-      if (newVals.length < 2) return 0;
-      if (newVals.length > oldVals.length) {
-        return newVals.length - oldVals.length;
+      final firstOld = old.series.first.values;
+      final firstNew = widget.series.first.values;
+      if (firstNew.length < 2) return 0;
+      if (firstNew.length > firstOld.length) {
+        return firstNew.length - firstOld.length;
       }
-      if (newVals.length == oldVals.length &&
-          newVals.first == oldVals[1] &&
-          newVals[newVals.length - 2] == oldVals.last) {
-        return 1;
+      if (firstNew.length == firstOld.length) {
+        var anyChanged = false;
+        for (var s = 0; s < widget.series.length; s++) {
+          final oldVals = old.series[s].values;
+          final newVals = widget.series[s].values;
+          if (newVals.length != oldVals.length || newVals.length < 2) {
+            return 0;
+          }
+          final sameInstance = identical(newVals, oldVals);
+          var changed = false;
+          for (var i = 0; i < newVals.length; i++) {
+            if (!sameInstance && newVals[i] != oldVals[i]) changed = true;
+            if (i < newVals.length - 1 && newVals[i] != oldVals[i + 1]) {
+              return 0;
+            }
+          }
+          if (changed) anyChanged = true;
+        }
+        if (anyChanged) return 1;
       }
     }
     return 0;
@@ -1382,6 +1386,8 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
   bool _shouldUseSlidingTrack(int sampleCount) {
     if (!widget.sliding ||
         widget.axis < 1 ||
+        !widget.animate ||
+        _reduceMotion ||
         widget.bands.isNotEmpty ||
         widget.breaks.isNotEmpty) {
       return false;
@@ -1449,7 +1455,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     _gutter = axisWidth(_bottom, _top, _interval, widget.format) * widget.axis;
 
     if (_useSlidingTrack) {
-      _minX = -math.max(1, _slotCount - 2).toDouble();
+      _minX = -_slidingVisibleIntervals(_slotCount).toDouble();
       _maxX = 0.0;
       return;
     }
@@ -1506,6 +1512,8 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
     for (final runs in _seriesRuns) {
       for (final run in runs) {
         for (final pt in run) {
+          final px = ((pt.dx - plotMinX) / spanX) * plotWidth + slideDx;
+          if (px < -0.5 || px > plotWidth + 0.5) continue;
           final dist = (pt.dx - targetX).abs();
           if (dist < bestDist) {
             bestDist = dist;
@@ -1525,6 +1533,8 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
       var matchDist = double.infinity;
       for (final run in _seriesRuns[i]) {
         for (final pt in run) {
+          final px = ((pt.dx - plotMinX) / spanX) * plotWidth + slideDx;
+          if (px < -0.5 || px > plotWidth + 0.5) continue;
           final d = (pt.dx - bestX).abs();
           if (d <= tol && d < matchDist) {
             matchDist = d;
@@ -1595,7 +1605,7 @@ class _SmoothSlidingChartState extends State<_SmoothSlidingChart>
 
         final Widget slidingPlot = ClipRect(
           clipper: _PlotClipper(clipHorizontal: useTrack),
-          child: widget.sliding
+          child: useTrack
               ? AnimatedBuilder(
                   animation: _slideCtrl,
                   child: plotLayer,
@@ -1808,6 +1818,7 @@ class _AxisGridPainter extends CustomPainter {
       ..color = const Color(0xFF585B5E).withValues(alpha: 0.12 * axis)
       ..strokeWidth = 1.0;
 
+    final tickYs = <({double v, double y})>[];
     var ticks = 0;
     for (
       var v = bottom;
@@ -1818,18 +1829,28 @@ class _AxisGridPainter extends CustomPainter {
       final frac = ((v - bottom) / spanY).clamp(0.0, 1.0);
       final y = size.height * (1.0 - frac);
       canvas.drawLine(Offset(gutter, y), Offset(size.width, y), gridPaint);
-
       if (gutter > 4) {
+        tickYs.add((v: v, y: y));
+      }
+    }
+
+    if (tickYs.isNotEmpty) {
+      canvas.save();
+      canvas.clipRect(
+        Rect.fromLTWH(0, -16, math.max(0.0, gutter - 4), size.height + 32),
+      );
+      for (final tick in tickYs) {
         final painter = TextPainter(
-          text: TextSpan(text: format(v), style: labelStyle),
+          text: TextSpan(text: format(tick.v), style: labelStyle),
           textDirection: TextDirection.ltr,
           textScaler: textScaler,
           maxLines: 1,
         )..layout();
         final x = math.max(0.0, gutter - 8 - painter.width);
-        painter.paint(canvas, Offset(x, y - painter.height / 2));
+        painter.paint(canvas, Offset(x, tick.y - painter.height / 2));
         painter.dispose();
       }
+      canvas.restore();
     }
   }
 
@@ -1840,6 +1861,7 @@ class _AxisGridPainter extends CustomPainter {
       old.interval != interval ||
       old.axis != axis ||
       old.gutter != gutter ||
+      old.format != format ||
       old.labelStyle != labelStyle ||
       old.textScaler != textScaler;
 }

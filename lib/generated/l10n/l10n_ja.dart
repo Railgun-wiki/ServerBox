@@ -7504,16 +7504,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get routeFailedAddFallback => '予備ルートを追加';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => '滑らかなグラフ';
 
   @override
-  String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+  String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'スライドグラフ';
 
   @override
-  String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+  String get slidingChartTip => '新しいサンプルが届くたびにリアルタイムグラフを横方向にスライドさせる';
 }

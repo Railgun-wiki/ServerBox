@@ -7926,16 +7926,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get routeFailedAddFallback => 'Ausweichroute hinzufügen';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'Geglättete Diagramme';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'Gleitende Diagramme';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Live-Metrikdiagramme horizontal verschieben, sobald neue Messwerte eintreffen';
 }

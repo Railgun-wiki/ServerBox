@@ -7886,16 +7886,16 @@ class AppLocalizationsUk extends AppLocalizations {
   String get routeFailedAddFallback => 'Додати резервний маршрут';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'Плавні графіки';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'Малювати лінії історії метрик плавними кривими замість прямих відрізків';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'Ковзні графіки';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Плавно зсувати графіки метрик у реальному часі горизонтально з надходженням нових замірів';
 }

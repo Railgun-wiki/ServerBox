@@ -2187,5 +2187,9 @@
   "routeSwitchAdvancedTitle": "Overgeschakeld naar geavanceerde modus",
   "routeFailedSetupHop": "Proxy / jump instellen",
   "routeFailedSetupTailscale": "Tailscale instellen",
-  "routeFailedAddFallback": "Alternatieve route toevoegen"
+  "routeFailedAddFallback": "Alternatieve route toevoegen",
+  "smoothChart": "Vloeiende grafieken",
+  "smoothChartTip": "Teken historische metrielijnen met vloeiende curven in plaats van rechte lijnstukken",
+  "slidingChart": "Schuivende grafieken",
+  "slidingChartTip": "Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen"
 }

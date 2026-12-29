@@ -7850,16 +7850,16 @@ class AppLocalizationsFa extends AppLocalizations {
   String get routeFailedAddFallback => 'افزودن مسیر جایگزین';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'نمودارهای نرم';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'نمودارهای لغزنده';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'لغزش افقی نمودارهای زنده معیارها با رسیدن نمونه‌های جدید';
 }

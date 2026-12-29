@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/model/app/motion.dart';
+import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/chart.dart';
@@ -122,24 +123,75 @@ void main() {
   });
 
   group('splitChartRuns', () {
-    test('splits on null and non-finite values without bridging gaps', () {
-      final runs = splitChartRuns(
-        [10, 20, null, 30, double.nan, 40, double.infinity, 50, null],
-        [100, 200, 300, 400, 500, 600, 700, 800, 900],
-      );
-      expect(runs, [
-        [const Offset(100, 10), const Offset(200, 20)],
-        [const Offset(400, 30)],
-        [const Offset(600, 40)],
-        [const Offset(800, 50)],
+    test('bridges null and non-finite values to match HistorySeries.spotsAgainst', () {
+      const values = <double?>[
+        10,
+        20,
+        null,
+        30,
+        double.nan,
+        40,
+        double.infinity,
+        50,
+        null,
+      ];
+      const times = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+      final runs = splitChartRuns(values, times);
+      expect(runs, const [
+        [
+          Offset(100, 10),
+          Offset(200, 20),
+          Offset(400, 30),
+          Offset(600, 40),
+          Offset(800, 50),
+        ],
       ]);
+
+      final spots = const HistorySeries('s', Color(0xFF000000), values)
+          .spotsAgainst(times)
+          .map((s) => Offset(s.x, s.y))
+          .toList();
+      expect(runs.single, spots);
+    });
+
+    test('splits only on breaks, including break-on-null', () {
+      const values = <double?>[10, 20, null, 30, 40, 50];
+      const times = [100, 200, 300, 400, 500, 600];
+      const breaks = {2, 5};
+      final runs = splitChartRuns(values, times, breaks: breaks);
+      expect(runs, const [
+        [Offset(100, 10), Offset(200, 20)],
+        [Offset(400, 30), Offset(500, 40)],
+        [Offset(600, 50)],
+      ]);
+
+      final spots = const HistorySeries('s', Color(0xFF000000), values)
+          .spotsAgainst(times, breaks: breaks);
+      final spotRuns = <List<Offset>>[];
+      var current = <Offset>[];
+      for (final s in spots) {
+        if (s.isNull()) {
+          if (current.isNotEmpty) {
+            spotRuns.add(current);
+            current = <Offset>[];
+          }
+        } else {
+          current.add(Offset(s.x, s.y));
+        }
+      }
+      if (current.isNotEmpty) spotRuns.add(current);
+      expect(runs, spotRuns);
     });
 
     test('uses sample index when times is empty and drops trailing overflow', () {
-      final runsNoTimes = splitChartRuns([5, null, 15, 25], const []);
-      expect(runsNoTimes, [
-        [const Offset(0, 5)],
-        [const Offset(2, 15), const Offset(3, 25)],
+      final runsNoTimes = splitChartRuns(
+        const [5, null, 15, 25],
+        const [],
+        breaks: const {1},
+      );
+      expect(runsNoTimes, const [
+        [Offset(0, 5)],
+        [Offset(2, 15), Offset(3, 25)],
       ]);
 
       final runsShortTimes = splitChartRuns([5, 10, 15], [1000, 2000]);
@@ -161,20 +213,36 @@ void main() {
       expect(slidingChartOffsetX(double.nan, 0.0), 0.0);
     });
 
-    test('slidingTrackSpacing uses fixed slot width (plotWidth / (slotCount - 2))', () {
-      expect(slidingTrackSpacing(980, slotCount: 100), closeTo(10.0, 1e-6));
-      expect(slidingTrackSpacing(300, slotCount: 4), closeTo(150.0, 1e-6));
+    test('slidingTrackSpacing reserves kSlidingMaxSteps bleed slots without left-edge gap', () {
+      expect(slidingTrackSpacing(960, slotCount: 100), closeTo(10.0, 1e-6));
+      expect(slidingTrackSpacing(300, slotCount: 6), closeTo(150.0, 1e-6));
+      expect(slidingTrackSpacing(300, slotCount: 4), closeTo(300.0, 1e-6));
       expect(slidingTrackSpacing(0, slotCount: 100), 0.0);
+
+      // Full StatusHistory.capacity buffer at max accumulated slide (steps = 3.0):
+      // oldest sample sits at -(capacity - 1), plotMinX = -(capacity - 1 - 3),
+      // so at progress = 0.0 (+3 * spacing), rendered X <= 0.0 (no blank gap).
+      const plotWidth = 480.0;
+      const cap = StatusHistory.capacity;
+      final spacing = slidingTrackSpacing(plotWidth, slotCount: cap);
+      final minX = -(cap - 1 - kSlidingMaxSteps).toDouble();
+      final oldestTrackX = -(cap - 1).toDouble();
+      final basePixelX = ((oldestTrackX - minX) / (0.0 - minX)) * plotWidth;
+      final dxAtStart = slidingChartOffsetX(
+        spacing,
+        0.0,
+        steps: kSlidingMaxSteps.toDouble(),
+      );
+      expect(basePixelX + dxAtStart, lessThanOrEqualTo(1e-6));
     });
 
-    test('splitSlidingTrackRuns right-aligns samples at constant -1 stride', () {
+    test('splitSlidingTrackRuns right-aligns samples, bridges null, and splits on breaks', () {
       final runs = splitSlidingTrackRuns(
         const [10, 20, null, 40, 50],
         sampleCount: 5,
       );
       expect(runs, const [
-        [Offset(-4, 10), Offset(-3, 20)],
-        [Offset(-1, 40), Offset(0, 50)],
+        [Offset(-4, 10), Offset(-3, 20), Offset(-1, 40), Offset(0, 50)],
       ]);
 
       final withBreaks = splitSlidingTrackRuns(
@@ -185,6 +253,16 @@ void main() {
       expect(withBreaks, const [
         [Offset(-3, 10), Offset(-2, 20)],
         [Offset(-1, 30), Offset(0, 40)],
+      ]);
+
+      final withBreakOnNull = splitSlidingTrackRuns(
+        const [10, 20, null, 40, 50],
+        sampleCount: 5,
+        breaks: const {2},
+      );
+      expect(withBreakOnNull, const [
+        [Offset(-4, 10), Offset(-3, 20)],
+        [Offset(-1, 40), Offset(0, 50)],
       ]);
     });
 
@@ -222,49 +300,6 @@ void main() {
         ),
         closeTo(5000.0, 1e-6),
       );
-    });
-
-    test('computeSlidingSpacing uses 1-sample lead-in bleed (width / (n - 2))', () {
-      // 4 evenly-spaced samples -> effective span is 2 intervals -> spacing = 300 / 2 = 150.
-      final spacing = computeSlidingSpacing(
-        plotWidth: 300,
-        minX: 1000,
-        maxX: 10000,
-        seriesRuns: const [
-          [
-            [
-              Offset(1000, 10),
-              Offset(4000, 20),
-              Offset(7000, 30),
-              Offset(10000, 40),
-            ],
-          ],
-        ],
-        times: const [1000, 4000, 7000, 10000],
-      );
-      expect(spacing, closeTo(150.0, 1e-6));
-      // Painted X against plotMinX=4000: 1000->-150, 4000->0, 7000->150, 10000->300.
-      // At progress == 0.0 (+150): oldest (1000) is at 0 (no left gap), previous (7000)
-      // is at 300, and newest (10000) is at 450 (clipped cleanly on the right).
-      expect(-150.0 + slidingChartOffsetX(spacing, 0.0), closeTo(0.0, 1e-6));
-      expect(150.0 + slidingChartOffsetX(spacing, 0.0), closeTo(300.0, 1e-6));
-      expect(300.0 + slidingChartOffsetX(spacing, 0.0), closeTo(450.0, 1e-6));
-      // At progress == 1.0, offset lands at 0.0.
-      expect(slidingChartOffsetX(spacing, 1.0), 0.0);
-
-      // Fewer than 3 points (spanX <= dx) cannot bleed; spacing returns 0.
-      final twoPtsSpacing = computeSlidingSpacing(
-        plotWidth: 300,
-        minX: 1000,
-        maxX: 4000,
-        seriesRuns: const [
-          [
-            [Offset(1000, 10), Offset(4000, 20)],
-          ],
-        ],
-        times: const [1000, 4000],
-      );
-      expect(twoPtsSpacing, 0.0);
     });
   });
 
@@ -490,13 +525,10 @@ void main() {
       await openTestDb();
       addTearDown(closeTestDb);
 
-      double translateX() {
-        final finder = find.descendant(
-          of: find.byType(MetricChart),
-          matching: find.byType(Transform),
-        );
-        return tester.widget<Transform>(finder.first).transform.storage[12];
-      }
+      Finder transformFinder() => find.descendant(
+        of: find.byType(MetricChart),
+        matching: find.byType(Transform),
+      );
 
       MetricChartSpec spec(
         List<double?> vals,
@@ -515,7 +547,7 @@ void main() {
             animate: animate,
           );
 
-      // 1) axis < 1 (list card): no slide animation
+      // 1) axis < 1 (list card): no slide animation or Transform
       await tester.pumpWidget(
         _wrapChart(MetricChart(spec(const [10, 20], const [1000, 4000], axis: 0))),
       );
@@ -525,9 +557,9 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(translateX(), 0.0);
+      expect(transformFinder(), findsNothing);
 
-      // 2) animate: false: no slide animation
+      // 2) animate: false: no slide animation or Transform
       await tester.pumpWidget(
         _wrapChart(
           MetricChart(spec(const [10, 20], const [1000, 4000], animate: false)),
@@ -541,9 +573,9 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(translateX(), 0.0);
+      expect(transformFinder(), findsNothing);
 
-      // 3) disableAnimations / MotionPref.reduce: no slide animation
+      // 3) disableAnimations / MotionPref.reduce: no slide animation or Transform
       Stores.setting.motionPref.put(MotionPref.reduce);
       await tester.pumpWidget(
         _wrapChart(
@@ -558,7 +590,89 @@ void main() {
         ),
       );
       await tester.pump();
+      expect(transformFinder(), findsNothing);
+    });
+
+    testWidgets('tooltip skips clipped off-screen incoming sample during slide', (
+      tester,
+    ) async {
+      await getIt.reset();
+      MetricChartSpec buildSpec(List<double?> vals, List<int> times) =>
+          MetricChartSpec(
+            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
+            times: times,
+            window: (from: times.first, to: times.last),
+            format: (v) => '${v.toStringAsFixed(0)}%',
+            smooth: true,
+            sliding: true,
+          );
+
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(buildSpec(const [10, 42], const [1000, 4000])),
+        ),
+      );
+      await tester.pump();
+
+      // Push a new sample (99%) — at t=0 of slide, 99% is at plotWidth + spacing
+      // (clipped off-screen on the right) while 42% is at plotWidth.
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(buildSpec(const [10, 42, 99], const [1000, 4000, 7000])),
+        ),
+      );
+      await tester.pump();
+
+      final chartBox = tester.getRect(find.byType(MetricChart));
+      final rightEdge = Offset(chartBox.right - 1, chartBox.center.dy);
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(pointer.addPointer());
+      await tester.pump();
+      await tester.sendEventToBinding(pointer.hover(rightEdge));
+      await tester.pump();
+
+      expect(find.text('CPU 42%'), findsOneWidget);
+      expect(find.text('CPU 99%'), findsNothing);
+    });
+
+    testWidgets('flat constant times.isEmpty rebuild does not slide; live motionPref change updates immediately', (
+      tester,
+    ) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      Stores.setting.motionPref.put(MotionPref.full);
+
+      Finder transformFinder() => find.descendant(
+        of: find.byType(MetricChart),
+        matching: find.byType(Transform),
+      );
+      double translateX() =>
+          tester.widget<Transform>(transformFinder().first).transform.storage[12];
+
+      MetricChartSpec noTimesSpec(List<double?> vals) => MetricChartSpec(
+        series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
+        format: (v) => '${v.toStringAsFixed(0)}%',
+        smooth: true,
+        sliding: true,
+      );
+
+      await tester.pumpWidget(
+        _wrapChart(MetricChart(noTimesSpec(const [50, 50, 50, 50]))),
+      );
+      await tester.pump();
       expect(translateX(), 0.0);
+
+      // Rebuilding with a new list holding the exact same constant values must not slide.
+      await tester.pumpWidget(
+        _wrapChart(MetricChart(noTimesSpec([50, 50, 50, 50]))),
+      );
+      await tester.pump();
+      expect(translateX(), 0.0);
+
+      // Switching motionPref to reduce while mounted immediately drops Transform.
+      Stores.setting.motionPref.put(MotionPref.reduce);
+      await tester.pump();
+      expect(transformFinder(), findsNothing);
     });
 
     testWidgets('interactive tooltip shows on hover/press when axis >= 1', (

@@ -900,6 +900,9 @@ extension on _ServerDetailPageState {
               height: height,
               fill: true,
               singleLegendExcept: {m.label, libL10n.total},
+              sliding: (_custom == null && _range == HistoryRange.live)
+                  ? null
+                  : false,
             ),
           ),
         ),

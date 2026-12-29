@@ -7509,16 +7509,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get routeFailedAddFallback => '예비 경로 추가';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => '부드러운 차트';
 
   @override
-  String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+  String get smoothChartTip => '메트릭 기록 선을 직선 구간 대신 부드러운 곡선으로 그립니다';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => '슬라이딩 차트';
 
   @override
-  String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+  String get slidingChartTip => '새 샘플이 도착할 때 실시간 메트릭 차트를 가로로 부드럽게 이동합니다';
 }

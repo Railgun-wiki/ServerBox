@@ -7775,16 +7775,16 @@ class AppLocalizationsId extends AppLocalizations {
   String get routeFailedAddFallback => 'Tambah rute cadangan';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'Grafik halus';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'Grafik geser';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Geser grafik metrik langsung secara horizontal saat sampel baru tiba';
 }

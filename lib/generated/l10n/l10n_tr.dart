@@ -7780,16 +7780,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get routeFailedAddFallback => 'Yedek rota ekle';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'Yumuşak grafikler';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'Kayan grafikler';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır';
 }

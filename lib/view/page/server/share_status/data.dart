@@ -654,6 +654,8 @@ MetricChartSpec? _chart(
     binaryScale: binary,
     // Two or three ticks: at less the axis labels touch.
     height: 90,
+    animate: false,
+    sliding: false,
   );
   return spec.hasData ? spec : null;
 }
@@ -671,6 +673,8 @@ MetricChartSpec? _spark(
     binaryScale: binary,
     height: 40,
     axis: 0,
+    animate: false,
+    sliding: false,
   );
   return spec.hasData ? spec : null;
 }

@@ -7895,16 +7895,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get routeFailedAddFallback => 'Alternatieve route toevoegen';
 
   @override
-  String get smoothChart => 'Smooth charts';
+  String get smoothChart => 'Vloeiende grafieken';
 
   @override
   String get smoothChartTip =>
-      'Draw metric history lines with smooth curves instead of straight segments';
+      'Teken historische metrielijnen met vloeiende curven in plaats van rechte lijnstukken';
 
   @override
-  String get slidingChart => 'Sliding charts';
+  String get slidingChart => 'Schuivende grafieken';
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen';
 }

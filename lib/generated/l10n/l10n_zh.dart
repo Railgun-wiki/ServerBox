@@ -14797,4 +14797,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get routeFailedAddFallback => '新增備用路由';
+
+  @override
+  String get smoothChart => '平滑圖表';
+
+  @override
+  String get smoothChartTip => '使用平滑曲線繪製指標歷史折線，而非直線連接';
+
+  @override
+  String get slidingChart => '滑動圖表';
+
+  @override
+  String get slidingChartTip => '有新取樣到達時，即時指標圖表平滑向左滑動';
 }
