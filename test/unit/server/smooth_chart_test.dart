@@ -688,5 +688,44 @@ void main() {
       await tester.pump();
       expect(tooltipScroll, findsNothing);
     });
+
+    testWidgets('long formatted tooltip reading wraps without clipping or overflow', (
+      tester,
+    ) async {
+      await getIt.reset();
+      const longUnit = '123456.78 megabits per second (peak burst avg)';
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [
+                HistorySeries('Throughput', Color(0xFF2196F3), [10, 20]),
+              ],
+              times: const [1000, 2000],
+              format: (_) => longUnit,
+              height: 120,
+              axis: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final box = tester.getRect(find.byType(MetricChartPlot));
+      await tester.tapAt(Offset(box.right - 8, box.center.dy));
+      await tester.pump();
+
+      final tooltipScroll = find.byType(SingleChildScrollView);
+      final readingFinder = find.descendant(
+        of: tooltipScroll,
+        matching: find.text(longUnit),
+      );
+      expect(readingFinder, findsOneWidget);
+      final para = tester.renderObject<RenderParagraph>(readingFinder);
+      expect(para.didExceedMaxLines, isFalse);
+      // Multi-line wrap grows taller than a single 11pt line.
+      expect(tester.getSize(readingFinder).height, greaterThan(20));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

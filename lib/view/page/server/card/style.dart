@@ -295,7 +295,8 @@ class _MiniSparklinePainter extends CustomPainter {
     final range = maxVal - minVal;
     if (!range.isFinite || range <= 0) return;
 
-    final padX = math.min(showEndDot ? 2.5 : strokeWidth / 2, size.width / 4);
+    final dotRadius = showEndDot ? 2.5 : 2.2;
+    final padX = math.min(math.max(strokeWidth / 2, dotRadius), size.width / 4);
     final padY = math.min(2.5, size.height / 4);
     final plotW = math.max(1.0, size.width - padX * 2);
     final plotH = math.max(1.0, size.height - padY * 2);

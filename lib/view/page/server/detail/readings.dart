@@ -892,6 +892,7 @@ extension on _ServerDetailPageState {
         visible: !widget.hideChart,
         child: RepaintBoundary(
           child: MetricChart(
+            key: ValueKey(m.kind),
             MetricChartSpec(
               series: m.series,
               format: m.format,

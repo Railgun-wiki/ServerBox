@@ -328,5 +328,59 @@ void main() {
       }
       expect(maxX - minX, greaterThan(150));
     });
+
+    testWidgets('isolated single-sample dot keeps full horizontal padding without clipping', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 100,
+              height: 28,
+              child: MiniSparkline(
+                samples: [42.0],
+                color: Colors.blue,
+                strokeWidth: 1.5,
+                showEndDot: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      final cp = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(MiniSparkline),
+          matching: find.byType(CustomPaint),
+        ),
+      );
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      cp.painter!.paint(canvas, const Size(100, 28));
+      final picture = recorder.endRecording();
+      final bytes = await tester.runAsync(() async {
+        final img = await picture.toImage(100, 28);
+        try {
+          return await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+        } finally {
+          img.dispose();
+        }
+      });
+      picture.dispose();
+
+      // Radius 2.2px -> full diameter >= 4 painted pixels horizontally.
+      var minX = 100;
+      var maxX = -1;
+      final data = bytes!.buffer.asUint8List();
+      for (var y = 0; y < 28; y++) {
+        for (var x = 0; x < 100; x++) {
+          if (data[(y * 100 + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+          }
+        }
+      }
+      expect(maxX - minX + 1, greaterThanOrEqualTo(4));
+    });
   });
 }

@@ -692,7 +692,10 @@ class _InteractiveMetricChartPlotState
                                         ),
                                         child: Container(
                                           constraints: BoxConstraints(
-                                            maxWidth: 220,
+                                            maxWidth: math.min(
+                                              220.0,
+                                              plotWidth,
+                                            ),
                                             maxHeight: totalHeight,
                                           ),
                                           decoration: BoxDecoration(
@@ -727,9 +730,6 @@ class _InteractiveMetricChartPlotState
                                                     if (item.label.isEmpty)
                                                       Text(
                                                         data.format(item.value),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
                                                         style: data
                                                             .tooltipTextStyle,
                                                       )
@@ -738,6 +738,9 @@ class _InteractiveMetricChartPlotState
                                                         child: Row(
                                                           mainAxisSize:
                                                               MainAxisSize.min,
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
                                                           children: [
                                                             Flexible(
                                                               child: Text(
@@ -753,13 +756,25 @@ class _InteractiveMetricChartPlotState
                                                             const SizedBox(
                                                               width: 4,
                                                             ),
-                                                            Text(
-                                                              data.format(
-                                                                item.value,
+                                                            ConstrainedBox(
+                                                              constraints: BoxConstraints(
+                                                                maxWidth: math.max(
+                                                                  0.0,
+                                                                  (math.min(
+                                                                            220.0,
+                                                                            plotWidth,
+                                                                          ) -
+                                                                          14.0) *
+                                                                      0.65,
+                                                                ),
                                                               ),
-                                                              maxLines: 1,
-                                                              style: data
-                                                                  .tooltipTextStyle,
+                                                              child: Text(
+                                                                data.format(
+                                                                  item.value,
+                                                                ),
+                                                                style: data
+                                                                    .tooltipTextStyle,
+                                                              ),
                                                             ),
                                                           ],
                                                         ),
