@@ -7906,5 +7906,5 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen';
+      'Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen (kan de prestaties nadelig beïnvloeden)';
 }

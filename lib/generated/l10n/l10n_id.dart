@@ -7786,5 +7786,5 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Geser grafik metrik langsung secara horizontal saat sampel baru tiba';
+      'Geser grafik metrik langsung secara horizontal saat sampel baru tiba (dapat berdampak negatif pada performa)';
 }

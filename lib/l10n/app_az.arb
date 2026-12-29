@@ -2191,5 +2191,5 @@
   "smoothChart": "Hamar qrafiklər",
   "smoothChartTip": "Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək",
   "slidingChart": "Sürüşən qrafiklər",
-  "slidingChartTip": "Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür"
+  "slidingChartTip": "Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür (performansa mənfi təsir göstərə bilər)"
 }

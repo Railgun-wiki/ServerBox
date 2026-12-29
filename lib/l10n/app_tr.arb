@@ -2191,5 +2191,5 @@
   "smoothChart": "Yumuşak grafikler",
   "smoothChartTip": "Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz",
   "slidingChart": "Kayan grafikler",
-  "slidingChartTip": "Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır"
+  "slidingChartTip": "Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır (performansı olumsuz etkileyebilir)"
 }

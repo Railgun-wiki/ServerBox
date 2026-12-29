@@ -7791,5 +7791,5 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır';
+      'Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır (performansı olumsuz etkileyebilir)';
 }

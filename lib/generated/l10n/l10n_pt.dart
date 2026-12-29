@@ -7909,5 +7909,5 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Deslizar horizontalmente os gráficos de métricas em tempo real conforme novas amostras chegam';
+      'Deslizar horizontalmente os gráficos de métricas em tempo real conforme novas amostras chegam (pode afetar negativamente o desempenho)';
 }

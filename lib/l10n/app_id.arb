@@ -2191,5 +2191,5 @@
   "smoothChart": "Grafik halus",
   "smoothChartTip": "Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus",
   "slidingChart": "Grafik geser",
-  "slidingChartTip": "Geser grafik metrik langsung secara horizontal saat sampel baru tiba"
+  "slidingChartTip": "Geser grafik metrik langsung secara horizontal saat sampel baru tiba (dapat berdampak negatif pada performa)"
 }

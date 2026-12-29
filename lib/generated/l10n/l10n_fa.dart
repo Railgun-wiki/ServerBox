@@ -7861,5 +7861,5 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'لغزش افقی نمودارهای زنده معیارها با رسیدن نمونه‌های جدید';
+      'لغزش افقی نمودارهای زنده معیارها با رسیدن نمونه‌های جدید (ممکن است بر عملکرد تأثیر منفی بگذارد)';
 }

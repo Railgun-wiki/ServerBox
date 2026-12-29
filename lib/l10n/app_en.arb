@@ -9363,7 +9363,7 @@
   "@slidingChart": {
     "description": "Setting title for sliding live metric charts horizontally on updates."
   },
-  "slidingChartTip": "Slide live metric charts horizontally as new samples arrive",
+  "slidingChartTip": "Slide live metric charts horizontally as new samples arrive (may negatively affect performance)",
   "@slidingChartTip": {
     "description": "Help text for the sliding charts setting."
   }

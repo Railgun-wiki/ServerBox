@@ -13283,7 +13283,7 @@ abstract class AppLocalizations {
   /// Help text for the sliding charts setting.
   ///
   /// In en, this message translates to:
-  /// **'Slide live metric charts horizontally as new samples arrive'**
+  /// **'Slide live metric charts horizontally as new samples arrive (may negatively affect performance)'**
   String get slidingChartTip;
 }
 

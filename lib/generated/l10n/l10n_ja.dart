@@ -7513,5 +7513,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get slidingChart => 'スライドグラフ';
 
   @override
-  String get slidingChartTip => '新しいサンプルが届くたびにリアルタイムグラフを横方向にスライドさせる';
+  String get slidingChartTip =>
+      '新しいサンプルが届くたびにリアルタイムグラフを横方向にスライドさせる（パフォーマンスに悪影響を与える可能性があります）';
 }

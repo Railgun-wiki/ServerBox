@@ -2191,5 +2191,5 @@
   "smoothChart": "平滑图表",
   "smoothChartTip": "使用平滑曲线绘制指标历史折线，而非直线连接",
   "slidingChart": "滑动图表",
-  "slidingChartTip": "有新采样到达时，实时指标图表平滑向左滑动"
+  "slidingChartTip": "有新采样到达时，实时指标图表平滑向左滑动（可能对性能有负面影响）"
 }

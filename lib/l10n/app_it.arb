@@ -2191,5 +2191,5 @@
   "smoothChart": "Grafici smussati",
   "smoothChartTip": "Disegna le linee della cronologia delle metriche con curve morbide anziché segmenti dritti",
   "slidingChart": "Grafici scorrevoli",
-  "slidingChartTip": "Scorri orizzontalmente i grafici delle metriche in tempo reale all’arrivo di nuovi campioni"
+  "slidingChartTip": "Scorri orizzontalmente i grafici delle metriche in tempo reale all’arrivo di nuovi campioni (può influire negativamente sulle prestazioni)"
 }

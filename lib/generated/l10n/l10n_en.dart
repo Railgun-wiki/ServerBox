@@ -7845,5 +7845,5 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Slide live metric charts horizontally as new samples arrive';
+      'Slide live metric charts horizontally as new samples arrive (may negatively affect performance)';
 }

@@ -7937,5 +7937,5 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Live-Metrikdiagramme horizontal verschieben, sobald neue Messwerte eintreffen';
+      'Live-Metrikdiagramme horizontal verschieben, sobald neue Messwerte eintreffen (kann die Leistung beeinträchtigen)';
 }

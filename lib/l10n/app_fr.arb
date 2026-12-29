@@ -2191,5 +2191,5 @@
   "smoothChart": "Graphiques lissés",
   "smoothChartTip": "Tracer les courbes d’historique des métriques avec des courbes lissées plutôt que des segments droits",
   "slidingChart": "Graphiques défilants",
-  "slidingChartTip": "Faire défiler horizontalement les graphiques de métriques en direct à l’arrivée de nouveaux relevés"
+  "slidingChartTip": "Faire défiler horizontalement les graphiques de métriques en direct à l’arrivée de nouveaux relevés (peut nuire aux performances)"
 }

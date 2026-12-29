@@ -7791,5 +7791,5 @@ class AppLocalizationsAz extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür';
+      'Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür (performansa mənfi təsir göstərə bilər)';
 }

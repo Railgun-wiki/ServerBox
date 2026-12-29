@@ -7950,5 +7950,5 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get slidingChartTip =>
-      'Faire défiler horizontalement les graphiques de métriques en direct à l’arrivée de nouveaux relevés';
+      'Faire défiler horizontalement les graphiques de métriques en direct à l’arrivée de nouveaux relevés (peut nuire aux performances)';
 }

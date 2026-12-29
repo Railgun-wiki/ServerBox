@@ -7402,7 +7402,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get slidingChart => '滑动图表';
 
   @override
-  String get slidingChartTip => '有新采样到达时，实时指标图表平滑向左滑动';
+  String get slidingChartTip => '有新采样到达时，实时指标图表平滑向左滑动（可能对性能有负面影响）';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14808,5 +14808,5 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get slidingChart => '滑動圖表';
 
   @override
-  String get slidingChartTip => '有新取樣到達時，即時指標圖表平滑向左滑動';
+  String get slidingChartTip => '有新取樣到達時，即時指標圖表平滑向左滑動（可能對效能有負面影響）';
 }
