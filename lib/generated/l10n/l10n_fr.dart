@@ -7943,12 +7943,5 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get smoothChartTip =>
-      'Tracer les courbes d’historique des métriques avec des courbes lissées plutôt que des segments droits';
-
-  @override
-  String get slidingChart => 'Graphiques défilants';
-
-  @override
-  String get slidingChartTip =>
-      'Faire défiler horizontalement les graphiques de métriques en direct à l’arrivée de nouveaux relevés (peut nuire aux performances)';
+      'Tracer les lignes d’historique des métriques avec des courbes lissées plutôt que des segments droits';
 }

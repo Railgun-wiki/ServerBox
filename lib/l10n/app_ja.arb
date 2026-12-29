@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Tailscale を設定",
   "routeFailedAddFallback": "予備ルートを追加",
   "smoothChart": "滑らかなグラフ",
-  "smoothChartTip": "メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する",
-  "slidingChart": "スライドグラフ",
-  "slidingChartTip": "新しいサンプルが届くたびにリアルタイムグラフを横方向にスライドさせる（パフォーマンスに悪影響を与える可能性があります）"
+  "smoothChartTip": "メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する"
 }

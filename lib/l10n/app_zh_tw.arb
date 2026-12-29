@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "設定 Tailscale",
   "routeFailedAddFallback": "新增備用路由",
   "smoothChart": "平滑圖表",
-  "smoothChartTip": "使用平滑曲線繪製指標歷史折線，而非直線連接",
-  "slidingChart": "滑動圖表",
-  "slidingChartTip": "有新取樣到達時，即時指標圖表平滑向左滑動（可能對效能有負面影響）"
+  "smoothChartTip": "使用平滑曲線繪製指標歷史折線，而非直線連接"
 }

@@ -7891,11 +7891,4 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Малювати лінії історії метрик плавними кривими замість прямих відрізків';
-
-  @override
-  String get slidingChart => 'Ковзні графіки';
-
-  @override
-  String get slidingChartTip =>
-      'Плавно зсувати графіки метрик у реальному часі горизонтально з надходженням нових замірів (може негативно вплинути на продуктивність)';
 }

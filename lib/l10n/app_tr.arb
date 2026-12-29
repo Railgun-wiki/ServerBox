@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Tailscale yapılandır",
   "routeFailedAddFallback": "Yedek rota ekle",
   "smoothChart": "Yumuşak grafikler",
-  "smoothChartTip": "Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz",
-  "slidingChart": "Kayan grafikler",
-  "slidingChartTip": "Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır (performansı olumsuz etkileyebilir)"
+  "smoothChartTip": "Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz"
 }

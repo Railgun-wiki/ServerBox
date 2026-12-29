@@ -7918,11 +7918,4 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Disegna le linee della cronologia delle metriche con curve morbide anziché segmenti dritti';
-
-  @override
-  String get slidingChart => 'Grafici scorrevoli';
-
-  @override
-  String get slidingChartTip =>
-      'Scorri orizzontalmente i grafici delle metriche in tempo reale all’arrivo di nuovi campioni (può influire negativamente sulle prestazioni)';
 }

@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Tailscale einrichten",
   "routeFailedAddFallback": "Ausweichroute hinzufügen",
   "smoothChart": "Geglättete Diagramme",
-  "smoothChartTip": "Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen",
-  "slidingChart": "Gleitende Diagramme",
-  "slidingChartTip": "Live-Metrikdiagramme horizontal verschieben, sobald neue Messwerte eintreffen (kann die Leistung beeinträchtigen)"
+  "smoothChartTip": "Verlaufslinien von Metriken mit weichen Kurven statt gerader Segmente zeichnen"
 }

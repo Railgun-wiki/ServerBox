@@ -279,6 +279,8 @@ extension on _ServerDetailPageState {
           selected: focus.kind,
           status: srv.status,
           staleAt: serverStaleSince(srv),
+          times: window.times,
+          windowOf: (m) => _chartWindow(srv, m, window).window,
           onSelect: _selectMetric,
         ),
         if (wide && hasCompanion)
@@ -900,9 +902,7 @@ extension on _ServerDetailPageState {
               height: height,
               fill: true,
               singleLegendExcept: {m.label, libL10n.total},
-              sliding: (_custom == null && _range == HistoryRange.live)
-                  ? null
-                  : false,
+              animate: _custom == null && _range == HistoryRange.live,
             ),
           ),
         ),

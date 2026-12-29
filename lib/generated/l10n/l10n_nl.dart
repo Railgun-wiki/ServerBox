@@ -7899,12 +7899,5 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get smoothChartTip =>
-      'Teken historische metrielijnen met vloeiende curven in plaats van rechte lijnstukken';
-
-  @override
-  String get slidingChart => 'Schuivende grafieken';
-
-  @override
-  String get slidingChartTip =>
-      'Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen (kan de prestaties nadelig beïnvloeden)';
+      'Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken';
 }

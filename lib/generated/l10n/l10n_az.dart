@@ -7785,11 +7785,4 @@ class AppLocalizationsAz extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək';
-
-  @override
-  String get slidingChart => 'Sürüşən qrafiklər';
-
-  @override
-  String get slidingChartTip =>
-      'Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür (performansa mənfi təsir göstərə bilər)';
 }

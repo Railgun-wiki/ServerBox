@@ -7855,11 +7855,4 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'رسم خطوط تاریخچه معیارها با منحنی‌های نرم به‌جای پاره‌خط‌های مستقیم';
-
-  @override
-  String get slidingChart => 'نمودارهای لغزنده';
-
-  @override
-  String get slidingChartTip =>
-      'لغزش افقی نمودارهای زنده معیارها با رسیدن نمونه‌های جدید (ممکن است بر عملکرد تأثیر منفی بگذارد)';
 }

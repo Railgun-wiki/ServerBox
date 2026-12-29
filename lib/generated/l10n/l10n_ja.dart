@@ -7508,11 +7508,4 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get smoothChartTip => 'メトリクス履歴の折れ線を直線ではなく滑らかな曲線で描画する';
-
-  @override
-  String get slidingChart => 'スライドグラフ';
-
-  @override
-  String get slidingChartTip =>
-      '新しいサンプルが届くたびにリアルタイムグラフを横方向にスライドさせる（パフォーマンスに悪影響を与える可能性があります）';
 }

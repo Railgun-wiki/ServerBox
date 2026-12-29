@@ -7780,11 +7780,4 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Gambar garis riwayat metrik dengan kurva halus, bukan segmen garis lurus';
-
-  @override
-  String get slidingChart => 'Grafik geser';
-
-  @override
-  String get slidingChartTip =>
-      'Geser grafik metrik langsung secara horizontal saat sampel baru tiba (dapat berdampak negatif pada performa)';
 }

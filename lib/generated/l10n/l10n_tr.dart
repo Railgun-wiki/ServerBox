@@ -7785,11 +7785,4 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Metrik geçmişi çizgilerini düz parçalar yerine yumuşak eğrilerle çiz';
-
-  @override
-  String get slidingChart => 'Kayan grafikler';
-
-  @override
-  String get slidingChartTip =>
-      'Yeni ölçümler geldikçe canlı metrik grafiklerini yatay olarak kaydır (performansı olumsuz etkileyebilir)';
 }

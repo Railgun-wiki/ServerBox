@@ -274,7 +274,7 @@ extension _Overview on _VirtGuestViewState {
       window: watchedWindow(times, series),
       binaryScale: metric.isRate,
       height: _chartHeight,
-      sliding: ui.window == null ? null : false,
+      animate: ui.window == null,
     );
     if (!spec.hasData) {
       return _chartNotice(

@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Tailscale qur",
   "routeFailedAddFallback": "Ehtiyat marşrut əlavə et",
   "smoothChart": "Hamar qrafiklər",
-  "smoothChartTip": "Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək",
-  "slidingChart": "Sürüşən qrafiklər",
-  "slidingChartTip": "Yeni ölçmələr gəldikcə canlı metrika qrafiklərini üfüqi şəkildə sürüşdür (performansa mənfi təsir göstərə bilər)"
+  "smoothChartTip": "Metrika tarixçəsi xətlərini düz parçalar əvəzinə hamar əyrilərlə çək"
 }

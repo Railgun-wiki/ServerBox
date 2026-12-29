@@ -13273,18 +13273,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Draw metric history lines with smooth curves instead of straight segments'**
   String get smoothChartTip;
-
-  /// Setting title for sliding live metric charts horizontally on updates.
-  ///
-  /// In en, this message translates to:
-  /// **'Sliding charts'**
-  String get slidingChart;
-
-  /// Help text for the sliding charts setting.
-  ///
-  /// In en, this message translates to:
-  /// **'Slide live metric charts horizontally as new samples arrive (may negatively affect performance)'**
-  String get slidingChartTip;
 }
 
 class _AppLocalizationsDelegate

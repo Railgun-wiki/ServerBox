@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Configurar Tailscale",
   "routeFailedAddFallback": "Añadir ruta alternativa",
   "smoothChart": "Gráficos suavizados",
-  "smoothChartTip": "Dibujar las líneas del historial de métricas con curvas suaves en lugar de segmentos rectos",
-  "slidingChart": "Gráficos deslizantes",
-  "slidingChartTip": "Deslizar horizontalmente los gráficos de métricas en vivo al llegar nuevas muestras (puede afectar negativamente al rendimiento)"
+  "smoothChartTip": "Dibujar las líneas del historial de métricas con curvas suaves en lugar de segmentos rectos"
 }

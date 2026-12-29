@@ -2189,7 +2189,5 @@
   "routeFailedSetupTailscale": "Tailscale instellen",
   "routeFailedAddFallback": "Alternatieve route toevoegen",
   "smoothChart": "Vloeiende grafieken",
-  "smoothChartTip": "Teken historische metrielijnen met vloeiende curven in plaats van rechte lijnstukken",
-  "slidingChart": "Schuivende grafieken",
-  "slidingChartTip": "Schuif live metriekgrafieken horizontaal op zodra er nieuwe metingen binnenkomen (kan de prestaties nadelig beïnvloeden)"
+  "smoothChartTip": "Teken historische metrieklijnen met vloeiende curven in plaats van rechte lijnstukken"
 }

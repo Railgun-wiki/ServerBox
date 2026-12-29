@@ -1,11 +1,10 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/model/app/motion.dart';
-import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/chart.dart';
@@ -50,21 +49,21 @@ List<Offset> _samplePathPoints(Path path, {int stepsPerMetric = 40}) {
 }
 
 void main() {
-  group('buildSmoothChartPath', () {
-    test('returns empty path for empty list', () {
-      final path = buildSmoothChartPath(const []);
-      expect(path.computeMetrics(), isEmpty);
-      expect(path.getBounds(), Rect.zero);
-    });
-
-    test('single point creates zero-length contour', () {
-      final path = buildSmoothChartPath(const [Offset(12, 34)]);
-      final metrics = path.computeMetrics().toList();
-      expect(metrics, isEmpty);
+  group('buildMonotoneSmoothPath (Fritsch–Carlson PCHIP)', () {
+    test('handles empty, single, and two-point inputs', () {
+      expect(buildMonotoneSmoothPath(const []).computeMetrics(), isEmpty);
+      expect(
+        buildMonotoneSmoothPath(const [Offset(12, 34)]).computeMetrics(),
+        isEmpty,
+      );
+      final seg = buildMonotoneSmoothPath(const [Offset(0, 10), Offset(40, 50)]);
+      final sampled = _samplePathPoints(seg, stepsPerMetric: 20);
+      expect(sampled.first.dy, closeTo(10, 1e-4));
+      expect(sampled.last.dy, closeTo(50, 1e-4));
     });
 
     test('flat line stays strictly constant at y', () {
-      final path = buildSmoothChartPath(const [
+      final path = buildMonotoneSmoothPath(const [
         Offset(0, 50),
         Offset(100, 50),
         Offset(200, 50),
@@ -76,15 +75,14 @@ void main() {
       }
     });
 
-    test('horizontal-tangent cubic bezier never overshoots [50, 99, 99, 50]', () {
-      // Exact sequence that fl_chart's Catmull-Rom spline overshoots (~103).
+    test('never overshoots plateau [50, 99, 99, 50]', () {
       const pts = [
         Offset(0, 50),
         Offset(50, 99),
         Offset(100, 99),
         Offset(150, 50),
       ];
-      final path = buildSmoothChartPath(pts);
+      final path = buildMonotoneSmoothPath(pts);
       final sampled = _samplePathPoints(path, stepsPerMetric: 100);
       expect(sampled, isNotEmpty);
       for (final p in sampled) {
@@ -93,37 +91,80 @@ void main() {
       }
     });
 
-    test('sharp alternating spikes stay monotonic per segment', () {
+    test('preserves linear slope on monotonic ramp without stair-stepping', () {
+      // A horizontal-tangent cubic flattens at interior points (producing
+      // stair-step waves); Fritsch–Carlson keeps a straight linear ramp exact.
       const pts = [
         Offset(0, 10),
-        Offset(40, 95),
-        Offset(80, 5),
-        Offset(120, 90),
+        Offset(40, 40),
+        Offset(80, 70),
+        Offset(120, 100),
       ];
+      final path = buildMonotoneSmoothPath(pts);
+      final sampled = _samplePathPoints(path, stepsPerMetric: 60);
+      for (final p in sampled) {
+        final expectedY = 10.0 + (p.dx / 120.0) * 90.0;
+        expect(p.dy, closeTo(expectedY, 1e-3));
+      }
+    });
+
+    test('sharp alternating spikes stay monotonic per segment on non-uniform X', () {
+      const pts = [
+        Offset(0, 10),
+        Offset(25, 95),
+        Offset(90, 5),
+        Offset(115, 90),
+        Offset(180, 20),
+      ];
+      final path = buildMonotoneSmoothPath(pts);
+      final sampled = _samplePathPoints(path, stepsPerMetric: 120);
+      for (final p in sampled) {
+        expect(p.dy, greaterThanOrEqualTo(5.0 - 1e-5));
+        expect(p.dy, lessThanOrEqualTo(95.0 + 1e-5));
+      }
+      // Verify monotonicity within each individual sub-interval.
       for (var i = 0; i < pts.length - 1; i++) {
-        final seg = buildSmoothChartPath([pts[i], pts[i + 1]]);
-        final sampled = _samplePathPoints(seg, stepsPerMetric: 50);
-        final lo = pts[i].dy < pts[i + 1].dy ? pts[i].dy : pts[i + 1].dy;
-        final hi = pts[i].dy > pts[i + 1].dy ? pts[i].dy : pts[i + 1].dy;
-        for (final p in sampled) {
-          expect(p.dy, greaterThanOrEqualTo(lo - 1e-6));
-          expect(p.dy, lessThanOrEqualTo(hi + 1e-6));
-        }
-        // Verify non-decreasing / non-increasing monotonicity along segment.
+        final x0 = pts[i].dx;
+        final x1 = pts[i + 1].dx;
+        final segPts = [
+          for (final p in sampled)
+            if (p.dx >= x0 + 1e-4 && p.dx <= x1 - 1e-4) p,
+        ];
         final ascending = pts[i + 1].dy >= pts[i].dy;
-        for (var j = 1; j < sampled.length; j++) {
+        for (var j = 1; j < segPts.length; j++) {
           if (ascending) {
-            expect(sampled[j].dy, greaterThanOrEqualTo(sampled[j - 1].dy - 1e-5));
+            expect(segPts[j].dy, greaterThanOrEqualTo(segPts[j - 1].dy - 1e-3));
           } else {
-            expect(sampled[j].dy, lessThanOrEqualTo(sampled[j - 1].dy + 1e-5));
+            expect(segPts[j].dy, lessThanOrEqualTo(segPts[j - 1].dy + 1e-3));
           }
         }
+      }
+    });
+    test('handles NaN, Infinity, duplicate X, and subnormal dx without NaN paths', () {
+      final path = buildMonotoneSmoothPath(const [
+        Offset(0, 10),
+        Offset(double.nan, 20),
+        Offset(1e-320, 90),
+        Offset(2e-320, 10),
+        Offset(2e-320, 50),
+        Offset(double.infinity, 30),
+        Offset(50, 80),
+        Offset(100, 40),
+      ]);
+      final bounds = path.getBounds();
+      expect(bounds.left.isFinite, isTrue);
+      expect(bounds.top.isFinite, isTrue);
+      expect(bounds.right.isFinite, isTrue);
+      expect(bounds.bottom.isFinite, isTrue);
+      for (final p in _samplePathPoints(path, stepsPerMetric: 20)) {
+        expect(p.dx.isFinite, isTrue);
+        expect(p.dy.isFinite, isTrue);
       }
     });
   });
 
   group('splitChartRuns', () {
-    test('bridges null and non-finite values to match HistorySeries.spotsAgainst', () {
+    test('bridges null and non-finite values and splits only on breaks', () {
       const values = <double?>[
         10,
         20,
@@ -133,11 +174,9 @@ void main() {
         40,
         double.infinity,
         50,
-        null,
       ];
-      const times = [100, 200, 300, 400, 500, 600, 700, 800, 900];
-      final runs = splitChartRuns(values, times);
-      expect(runs, const [
+      const times = [100, 200, 300, 400, 500, 600, 700, 800];
+      expect(splitChartRuns(values, times), const [
         [
           Offset(100, 10),
           Offset(200, 20),
@@ -147,199 +186,43 @@ void main() {
         ],
       ]);
 
-      final spots = const HistorySeries('s', Color(0xFF000000), values)
-          .spotsAgainst(times)
-          .map((s) => Offset(s.x, s.y))
-          .toList();
-      expect(runs.single, spots);
-    });
-
-    test('splits only on breaks, including break-on-null', () {
-      const values = <double?>[10, 20, null, 30, 40, 50];
-      const times = [100, 200, 300, 400, 500, 600];
-      const breaks = {2, 5};
-      final runs = splitChartRuns(values, times, breaks: breaks);
-      expect(runs, const [
-        [Offset(100, 10), Offset(200, 20)],
-        [Offset(400, 30), Offset(500, 40)],
-        [Offset(600, 50)],
-      ]);
-
-      final spots = const HistorySeries('s', Color(0xFF000000), values)
-          .spotsAgainst(times, breaks: breaks);
-      final spotRuns = <List<Offset>>[];
-      var current = <Offset>[];
-      for (final s in spots) {
-        if (s.isNull()) {
-          if (current.isNotEmpty) {
-            spotRuns.add(current);
-            current = <Offset>[];
-          }
-        } else {
-          current.add(Offset(s.x, s.y));
-        }
-      }
-      if (current.isNotEmpty) spotRuns.add(current);
-      expect(runs, spotRuns);
-    });
-
-    test('uses sample index when times is empty and drops trailing overflow', () {
-      final runsNoTimes = splitChartRuns(
-        const [5, null, 15, 25],
-        const [],
-        breaks: const {1},
+      expect(
+        splitChartRuns(values, times, breaks: const {2, 6}),
+        const [
+          [Offset(100, 10), Offset(200, 20)],
+          [Offset(400, 30), Offset(600, 40)],
+          [Offset(800, 50)],
+        ],
       );
-      expect(runsNoTimes, const [
-        [Offset(0, 5)],
-        [Offset(2, 15), Offset(3, 25)],
-      ]);
+    });
 
-      final runsShortTimes = splitChartRuns([5, 10, 15], [1000, 2000]);
-      expect(runsShortTimes, [
-        [const Offset(1000, 5), const Offset(2000, 10)],
+    test('uses sample index when times is empty and clamps to shorter times', () {
+      expect(
+        splitChartRuns(const [5, null, 15, 25], const [], breaks: const {1}),
+        const [
+          [Offset(0, 5)],
+          [Offset(2, 15), Offset(3, 25)],
+        ],
+      );
+      expect(splitChartRuns(const [5, 10, 15], const [1000, 2000]), const [
+        [Offset(1000, 5), Offset(2000, 10)],
       ]);
     });
   });
 
-  group('sliding offset math', () {
-    test('progress 0.0 -> +spacing, 1.0 -> 0.0, and clamps bounds', () {
-      expect(slidingChartOffsetX(45.0, 0.0), 45.0);
-      expect(slidingChartOffsetX(45.0, 0.5), 22.5);
-      expect(slidingChartOffsetX(45.0, 1.0), 0.0);
-      expect(slidingChartOffsetX(45.0, -0.5), 45.0);
-      expect(slidingChartOffsetX(45.0, 1.5), 0.0);
-      expect(slidingChartOffsetX(0.0, 0.0), 0.0);
-      expect(slidingChartOffsetX(-10.0, 0.0), 0.0);
-      expect(slidingChartOffsetX(double.nan, 0.0), 0.0);
-    });
-
-    test('slidingTrackSpacing reserves kSlidingMaxSteps bleed slots without left-edge gap', () {
-      expect(slidingTrackSpacing(960, slotCount: 100), closeTo(10.0, 1e-6));
-      expect(slidingTrackSpacing(300, slotCount: 6), closeTo(150.0, 1e-6));
-      expect(slidingTrackSpacing(300, slotCount: 4), closeTo(300.0, 1e-6));
-      expect(slidingTrackSpacing(0, slotCount: 100), 0.0);
-
-      // Full StatusHistory.capacity buffer at max accumulated slide (steps = 3.0):
-      // oldest sample sits at -(capacity - 1), plotMinX = -(capacity - 1 - 3),
-      // so at progress = 0.0 (+3 * spacing), rendered X <= 0.0 (no blank gap).
-      const plotWidth = 480.0;
-      const cap = StatusHistory.capacity;
-      final spacing = slidingTrackSpacing(plotWidth, slotCount: cap);
-      final minX = -(cap - 1 - kSlidingMaxSteps).toDouble();
-      final oldestTrackX = -(cap - 1).toDouble();
-      final basePixelX = ((oldestTrackX - minX) / (0.0 - minX)) * plotWidth;
-      final dxAtStart = slidingChartOffsetX(
-        spacing,
-        0.0,
-        steps: kSlidingMaxSteps.toDouble(),
-      );
-      expect(basePixelX + dxAtStart, lessThanOrEqualTo(1e-6));
-    });
-
-    test('splitSlidingTrackRuns right-aligns samples, bridges null, and splits on breaks', () {
-      final runs = splitSlidingTrackRuns(
-        const [10, 20, null, 40, 50],
-        sampleCount: 5,
-      );
-      expect(runs, const [
-        [Offset(-4, 10), Offset(-3, 20), Offset(-1, 40), Offset(0, 50)],
-      ]);
-
-      final withBreaks = splitSlidingTrackRuns(
-        const [10, 20, 30, 40],
-        sampleCount: 4,
-        breaks: const {2},
-      );
-      expect(withBreaks, const [
-        [Offset(-3, 10), Offset(-2, 20)],
-        [Offset(-1, 30), Offset(0, 40)],
-      ]);
-
-      final withBreakOnNull = splitSlidingTrackRuns(
-        const [10, 20, null, 40, 50],
-        sampleCount: 5,
-        breaks: const {2},
-      );
-      expect(withBreakOnNull, const [
-        [Offset(-4, 10), Offset(-3, 20)],
-        [Offset(-1, 40), Offset(0, 50)],
-      ]);
-    });
-
-    test('estimateSlidingIntervalMs follows actual sample cadence and snaps on change', () {
-      // Follows 1s agent timestamps even when fallback is 3s.
-      expect(
-        estimateSlidingIntervalMs(
-          times: const [1000, 2000, 3000, 4000],
-          fallbackSeconds: 3,
-        ),
-        closeTo(1000.0, 1e-6),
-      );
-      // Median resists a single jittery sample.
-      expect(
-        estimateSlidingIntervalMs(
-          times: const [1000, 2000, 3000, 6500, 7500, 8500],
-          fallbackSeconds: 3,
-        ),
-        closeTo(1000.0, 1e-6),
-      );
-      // Snaps immediately when cadence changes significantly (e.g. 1s -> 5s).
-      expect(
-        estimateSlidingIntervalMs(
-          times: const [1000, 6000, 11000, 16000],
-          fallbackSeconds: 3,
-          previousEstimateMs: 1000.0,
-        ),
-        closeTo(5000.0, 1e-6),
-      );
-      // Falls back to configured interval when no timestamps exist.
-      expect(
-        estimateSlidingIntervalMs(
-          times: const [],
-          fallbackSeconds: 5,
-        ),
-        closeTo(5000.0, 1e-6),
-      );
-    });
-  });
-
-  group('SettingStore smoothChart & slidingChart defaults', () {
+  group('SettingStore smoothChart default', () {
     setUp(openTestDb);
     tearDown(closeTestDb);
 
-    test('both default to false and persist updates', () {
-      expect(Stores.setting.smoothChart.fetch(), isFalse);
-      expect(Stores.setting.slidingChart.fetch(), isFalse);
-
-      Stores.setting.smoothChart.put(true);
-      Stores.setting.slidingChart.put(true);
-
+    test('defaults to true and persists updates', () {
       expect(Stores.setting.smoothChart.fetch(), isTrue);
-      expect(Stores.setting.slidingChart.fetch(), isTrue);
+      Stores.setting.smoothChart.put(false);
+      expect(Stores.setting.smoothChart.fetch(), isFalse);
     });
   });
 
-  group('MetricChart widget rendering', () {
-    testWidgets('renders without GetIt registered (defaults to non-smooth/sliding)', (
-      tester,
-    ) async {
-      await getIt.reset();
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(
-            MetricChartSpec(
-              series: const [HistorySeries('CPU', Color(0xFF2196F3), [10, 40, 25])],
-              format: (v) => '${v.toStringAsFixed(0)}%',
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.byType(LineChart), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('renders smooth=true with CustomPaint, legend, gaps, and bands without GetIt', (
+  group('MetricChart unified rendering and transitions', () {
+    testWidgets('renders smooth and straight modes via unified MetricChartPlot', (
       tester,
     ) async {
       await getIt.reset();
@@ -356,27 +239,20 @@ void main() {
               bands: const [(from: 6000, to: 7000, label: 'No data')],
               format: (v) => '${v.toStringAsFixed(0)}%',
               smooth: true,
-              sliding: false,
               showEndDot: true,
             ),
           ),
         ),
       );
       await tester.pump();
-      expect(find.byType(LineChart), findsNothing);
-      expect(find.byType(CustomPaint), findsWidgets);
+      final smoothPlot = tester.widget<MetricChartPlot>(
+        find.byType(MetricChartPlot),
+      );
+      expect(smoothPlot.data.smooth, isTrue);
       expect(find.text('Rx'), findsOneWidget);
-      expect(find.text('50%'), findsOneWidget);
       expect(find.text('Tx'), findsOneWidget);
-      expect(find.text('30%'), findsOneWidget);
       expect(find.text('No data'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
 
-    testWidgets('renders smooth=false sliding=false via fl_chart LineChart', (
-      tester,
-    ) async {
-      await getIt.reset();
       await tester.pumpWidget(
         _wrapChart(
           MetricChart(
@@ -384,298 +260,403 @@ void main() {
               series: const [HistorySeries('CPU', Color(0xFF2196F3), [20, 60])],
               format: (v) => '${v.toStringAsFixed(0)}%',
               smooth: false,
-              sliding: false,
             ),
           ),
         ),
       );
       await tester.pump();
-      expect(find.byType(LineChart), findsOneWidget);
+      final straightPlot = tester.widget<MetricChartPlot>(
+        find.byType(MetricChartPlot),
+      );
+      expect(straightPlot.data.smooth, isFalse);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('sliding=true animates Transform.translate when a new sample arrives', (
-      tester,
-    ) async {
-      await getIt.reset();
-      MetricChartSpec buildSpec(List<double?> vals, List<int> times) =>
-          MetricChartSpec(
-            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
-            times: times,
-            window: (from: times.first, to: times.last),
-            format: (v) => '${v.toStringAsFixed(0)}%',
-            smooth: true,
-            sliding: true,
-          );
-
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(buildSpec(const [10, 20, 30], const [1000, 4000, 7000])),
-        ),
-      );
-      await tester.pump();
-
-      double? currentTranslateX() {
-        final finder = find.descendant(
-          of: find.byType(MetricChart),
-          matching: find.byType(Transform),
-        );
-        if (finder.evaluate().isEmpty) return null;
-        return tester.widget<Transform>(finder.first).transform.storage[12];
-      }
-
-      // Settled at initial mount -> offset == 0.
-      expect(currentTranslateX(), 0.0);
-
-      // Push a new live sample -> should begin translating from +spacing to 0.
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(
-            buildSpec(const [10, 20, 30, 40], const [1000, 4000, 7000, 10000]),
-          ),
-        ),
-      );
-      await tester.pump();
-      final startX = currentTranslateX()!;
-      expect(startX, greaterThan(0.0));
-
-      // Halfway through default 3s interval -> roughly half spacing.
-      await tester.pump(const Duration(milliseconds: 1500));
-      final midX = currentTranslateX()!;
-      expect(midX, greaterThan(0.0));
-      expect(midX, lessThan(startX));
-
-      // End of interval -> lands at 0.0.
-      await tester.pump(const Duration(milliseconds: 1600));
-      expect(currentTranslateX(), closeTo(0.0, 1e-6));
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('sliding=true syncs duration to 1s sample cadence and preserves phase on early arrival', (
-      tester,
-    ) async {
-      await getIt.reset();
-      MetricChartSpec buildSpec(List<double?> vals, List<int> times) =>
-          MetricChartSpec(
-            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
-            times: times,
-            window: (from: times.first, to: times.last),
-            format: (v) => '${v.toStringAsFixed(0)}%',
-            smooth: true,
-            sliding: true,
-          );
-
-      double currentTranslateX() {
-        final finder = find.descendant(
-          of: find.byType(MetricChart),
-          matching: find.byType(Transform),
-        );
-        return tester.widget<Transform>(finder.first).transform.storage[12];
-      }
-
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(buildSpec(const [10, 20, 30], const [1000, 2000, 3000])),
-        ),
-      );
-      await tester.pump();
-      expect(currentTranslateX(), 0.0);
-
-      // Push a 1s sample -> starts at +1*spacing (fixed slot width).
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(
-            buildSpec(const [10, 20, 30, 40], const [1000, 2000, 3000, 4000]),
-          ),
-        ),
-      );
-      await tester.pump();
-      final oneStepDx = currentTranslateX();
-      expect(oneStepDx, greaterThan(0.0));
-
-      // After 500ms (half of 1s cadence, NOT 3s fallback) -> halfway through.
-      await tester.pump(const Duration(milliseconds: 500));
-      final halfDx = currentTranslateX();
-      expect(halfDx, closeTo(oneStepDx * 0.5, 0.25));
-
-      // Early arrival at 500ms -> continues from 1*spacing + remaining (1.5*spacing)
-      // instead of snapping back to 1*spacing.
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(
-            buildSpec(
-              const [10, 20, 30, 40, 50],
-              const [1000, 2000, 3000, 4000, 5000],
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(currentTranslateX(), closeTo(oneStepDx + halfDx, 0.25));
-
-      // Finishes cleanly within ~1s.
-      await tester.pump(const Duration(milliseconds: 1100));
-      expect(currentTranslateX(), closeTo(0.0, 1e-6));
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('sliding animation is disabled for axis < 1, animate=false, and reduced motion', (
-      tester,
-    ) async {
-      await openTestDb();
-      addTearDown(closeTestDb);
-
-      Finder transformFinder() => find.descendant(
-        of: find.byType(MetricChart),
-        matching: find.byType(Transform),
-      );
-
-      MetricChartSpec spec(
-        List<double?> vals,
-        List<int> times, {
-        double axis = 1,
-        bool animate = true,
-      }) =>
-          MetricChartSpec(
-            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
-            times: times,
-            window: (from: times.first, to: times.last),
-            format: (v) => '${v.toStringAsFixed(0)}%',
-            smooth: false,
-            sliding: true,
-            axis: axis,
-            animate: animate,
-          );
-
-      // 1) axis < 1 (list card): no slide animation or Transform
-      await tester.pumpWidget(
-        _wrapChart(MetricChart(spec(const [10, 20], const [1000, 4000], axis: 0))),
-      );
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(spec(const [10, 20, 30], const [1000, 4000, 7000], axis: 0)),
-        ),
-      );
-      await tester.pump();
-      expect(transformFinder(), findsNothing);
-
-      // 2) animate: false: no slide animation or Transform
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(spec(const [10, 20], const [1000, 4000], animate: false)),
-        ),
-      );
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(
-            spec(const [10, 20, 30], const [1000, 4000, 7000], animate: false),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(transformFinder(), findsNothing);
-
-      // 3) disableAnimations / MotionPref.reduce: no slide animation or Transform
-      Stores.setting.motionPref.put(MotionPref.reduce);
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(spec(const [10, 20], const [1000, 4000])),
-          disableAnimations: true,
-        ),
-      );
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(spec(const [10, 20, 30], const [1000, 4000, 7000])),
-          disableAnimations: true,
-        ),
-      );
-      await tester.pump();
-      expect(transformFinder(), findsNothing);
-    });
-
-    testWidgets('tooltip skips clipped off-screen incoming sample during slide', (
-      tester,
-    ) async {
-      await getIt.reset();
-      MetricChartSpec buildSpec(List<double?> vals, List<int> times) =>
-          MetricChartSpec(
-            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
-            times: times,
-            window: (from: times.first, to: times.last),
-            format: (v) => '${v.toStringAsFixed(0)}%',
-            smooth: true,
-            sliding: true,
-          );
-
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(buildSpec(const [10, 42], const [1000, 4000])),
-        ),
-      );
-      await tester.pump();
-
-      // Push a new sample (99%) — at t=0 of slide, 99% is at plotWidth + spacing
-      // (clipped off-screen on the right) while 42% is at plotWidth.
-      await tester.pumpWidget(
-        _wrapChart(
-          MetricChart(buildSpec(const [10, 42, 99], const [1000, 4000, 7000])),
-        ),
-      );
-      await tester.pump();
-
-      final chartBox = tester.getRect(find.byType(MetricChart));
-      final rightEdge = Offset(chartBox.right - 1, chartBox.center.dy);
-      final pointer = TestPointer(1, PointerDeviceKind.mouse);
-      await tester.sendEventToBinding(pointer.addPointer());
-      await tester.pump();
-      await tester.sendEventToBinding(pointer.hover(rightEdge));
-      await tester.pump();
-
-      expect(find.text('CPU 42%'), findsOneWidget);
-      expect(find.text('CPU 99%'), findsNothing);
-    });
-
-    testWidgets('flat constant times.isEmpty rebuild does not slide; live motionPref change updates immediately', (
+    testWidgets('live updates ease viewport forward over 280ms and settle cleanly', (
       tester,
     ) async {
       await openTestDb();
       addTearDown(closeTestDb);
       Stores.setting.motionPref.put(MotionPref.full);
 
-      Finder transformFinder() => find.descendant(
-        of: find.byType(MetricChart),
-        matching: find.byType(Transform),
-      );
-      double translateX() =>
-          tester.widget<Transform>(transformFinder().first).transform.storage[12];
+      MetricChartPainter readPainter() {
+        final cp = tester.widget<CustomPaint>(
+          find.descendant(
+            of: find.byType(MetricChartPlot),
+            matching: find.byType(CustomPaint),
+          ).first,
+        );
+        return cp.painter! as MetricChartPainter;
+      }
 
-      MetricChartSpec noTimesSpec(List<double?> vals) => MetricChartSpec(
-        series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
-        format: (v) => '${v.toStringAsFixed(0)}%',
-        smooth: true,
-        sliding: true,
-      );
+      MetricChartSpec spec(List<double?> vals, List<int> times) =>
+          MetricChartSpec(
+            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
+            times: times,
+            window: (from: times.first, to: times.last),
+            format: (v) => '${v.toStringAsFixed(0)}%',
+          );
 
       await tester.pumpWidget(
-        _wrapChart(MetricChart(noTimesSpec(const [50, 50, 50, 50]))),
+        _wrapChart(
+          MetricChart(spec(const [10, 20, 30], const [1000, 4000, 7000])),
+        ),
       );
       await tester.pump();
-      expect(translateX(), 0.0);
+      expect(readPainter().currentViewport.maxX, 7000.0);
 
-      // Rebuilding with a new list holding the exact same constant values must not slide.
+      // Rolling window advances forward: [1000..7000] -> [4000..10000].
       await tester.pumpWidget(
-        _wrapChart(MetricChart(noTimesSpec([50, 50, 50, 50]))),
+        _wrapChart(
+          MetricChart(spec(const [20, 30, 40], const [4000, 7000, 10000])),
+        ),
       );
       await tester.pump();
-      expect(translateX(), 0.0);
+      // Mid-transition (~140ms): viewport smoothly interpolated between 7000 and 10000.
+      await tester.pump(const Duration(milliseconds: 140));
+      final midVp = readPainter().currentViewport;
+      expect(midVp.maxX, greaterThan(7000.0));
+      expect(midVp.maxX, lessThan(10000.0));
+      expect(midVp.minX, greaterThan(1000.0));
+      expect(midVp.minX, lessThan(4000.0));
 
-      // Switching motionPref to reduce while mounted immediately drops Transform.
-      Stores.setting.motionPref.put(MotionPref.reduce);
-      await tester.pump();
-      expect(transformFinder(), findsNothing);
+      // Settled after 280ms -> exact target viewport and ticker idle.
+      await tester.pump(const Duration(milliseconds: 200));
+      final endVp = readPainter().currentViewport;
+      expect(endVp.minX, 4000.0);
+      expect(endVp.maxX, 10000.0);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('interactive tooltip shows on hover/press when axis >= 1', (
+    testWidgets('reduces motion immediately when motionPref switches to reduce', (
+      tester,
+    ) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      Stores.setting.motionPref.put(MotionPref.full);
+
+      MetricChartPainter readPainter() {
+        final cp = tester.widget<CustomPaint>(
+          find.descendant(
+            of: find.byType(MetricChartPlot),
+            matching: find.byType(CustomPaint),
+          ).first,
+        );
+        return cp.painter! as MetricChartPainter;
+      }
+
+      MetricChartSpec spec(List<double?> vals, List<int> times) =>
+          MetricChartSpec(
+            series: [HistorySeries('CPU', const Color(0xFF2196F3), vals)],
+            times: times,
+            window: (from: times.first, to: times.last),
+            format: (v) => '${v.toStringAsFixed(0)}%',
+          );
+
+      await tester.pumpWidget(
+        _wrapChart(MetricChart(spec(const [10, 20], const [1000, 4000]))),
+      );
+      await tester.pump();
+
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(spec(const [10, 20, 30], const [1000, 4000, 7000])),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(readPainter().currentViewport.maxX, lessThan(7000.0));
+
+      // Switching motionPref to reduce snaps straight to target immediately.
+      Stores.setting.motionPref.put(MotionPref.reduce);
+      await tester.pump();
+      expect(readPainter().currentViewport.maxX, 7000.0);
+    });
+
+    testWidgets('static card plots (axis < 1) avoid interactive gesture/animation overhead', (
+      tester,
+    ) async {
+      await getIt.reset();
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [HistorySeries('CPU', Color(0xFF2196F3), [10, 40, 25])],
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              axis: 0,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(MetricChartPlot), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(MetricChartPlot),
+          matching: find.byType(GestureDetector),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(MetricChartPlot),
+          matching: find.byType(MouseRegion),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('tap pins tooltip, second tap dismisses, hover updates, and horizontal drag does not hijack PageView', (
+      tester,
+    ) async {
+      await getIt.reset();
+      final pageCtrl = PageController();
+      addTearDown(pageCtrl.dispose);
+
+      await tester.pumpWidget(
+        _wrapChart(
+          SizedBox(
+            height: 200,
+            child: PageView(
+              controller: pageCtrl,
+              children: [
+                MetricChart(
+                  MetricChartSpec(
+                    series: const [
+                      HistorySeries('CPU', Color(0xFF2196F3), [25, 75]),
+                    ],
+                    times: const [1000, 2000],
+                    format: (v) => '${v.toStringAsFixed(0)}%',
+                    axis: 1,
+                  ),
+                ),
+                const Center(child: Text('Page 2')),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final chartBox = tester.getRect(find.byType(MetricChartPlot));
+      final rightPoint = Offset(chartBox.right - 12, chartBox.center.dy);
+
+      final tooltipScroll = find.byType(SingleChildScrollView);
+
+      // Tap pins tooltip so mobile users can read it after lifting finger.
+      await tester.tapAt(rightPoint);
+      await tester.pump();
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('CPU')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('75%')),
+        findsOneWidget,
+      );
+
+      // While pinned, mouse hover over another point must not steal or unpin it.
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(pointer.addPointer());
+      await tester.pump();
+      await tester.sendEventToBinding(
+        pointer.hover(Offset(chartBox.left + 8, chartBox.center.dy)),
+      );
+      await tester.pump();
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('75%')),
+        findsOneWidget,
+      );
+
+      // Second tap at the same spot dismisses it.
+      await tester.tapAt(rightPoint);
+      await tester.pump();
+      expect(tooltipScroll, findsNothing);
+
+      // Mouse hover shows and exit hides once unpinned.
+      await tester.sendEventToBinding(pointer.hover(rightPoint));
+      await tester.pump();
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('75%')),
+        findsOneWidget,
+      );
+
+      await tester.sendEventToBinding(pointer.hover(Offset.zero));
+      await tester.pump();
+      expect(tooltipScroll, findsNothing);
+
+      // Horizontal swipe must pass through to the parent PageView.
+      await tester.drag(find.byType(MetricChartPlot), const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Page 2'), findsOneWidget);
+    });
+
+    testWidgets('snaps without zooming when switching from history to live or 1-point to 2-point', (
+      tester,
+    ) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      Stores.setting.motionPref.put(MotionPref.full);
+
+      MetricChartPainter readPainter() => tester
+          .widget<CustomPaint>(
+            find.descendant(
+              of: find.byType(MetricChartPlot),
+              matching: find.byType(CustomPaint),
+            ).first,
+          )
+          .painter! as MetricChartPainter;
+
+      // 1) History (animate: false) -> Live (animate: true) snaps immediately.
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [HistorySeries('CPU', Color(0xFF2196F3), [10, 20])],
+              times: const [0, 86400000],
+              window: (from: 0, to: 86400000),
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              animate: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [HistorySeries('CPU', Color(0xFF2196F3), [30, 40])],
+              times: const [86390000, 86403000],
+              window: (from: 86390000, to: 86403000),
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              animate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(readPainter().currentViewport.minX, 86390000.0);
+      expect(readPainter().currentViewport.maxX, 86403000.0);
+
+      // 2) Single point -> 2 points snaps rather than animating a 1500x span jump.
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [HistorySeries('CPU', Color(0xFF2196F3), [15])],
+              times: const [1000],
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              animate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [HistorySeries('CPU', Color(0xFF2196F3), [15, 25])],
+              times: const [1000, 4000],
+              window: (from: 1000, to: 4000),
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              animate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(readPainter().currentViewport.maxX, 4000.0);
+    });
+
+    testWidgets('multi-series tooltip matches exact timestamp, preserves reading on long label, and scrolls to all 12 rows', (
+      tester,
+    ) async {
+      await getIt.reset();
+      const longLabel =
+          '/dev/mapper/vg_system-lv_swap_very_long_series_identifier_0123456789';
+      final series = [
+        const HistorySeries(longLabel, Color(0xFF2196F3), [10, 20, 30]),
+        // Missing value at t=3000 must NOT pull t=2000 into the t=3000 tooltip.
+        const HistorySeries('S1', Color(0xFFFF9800), [15, 25, null]),
+        for (var i = 2; i < 12; i++)
+          HistorySeries('Series-$i', const Color(0xFF4CAF50), [10.0 + i, 20.0 + i, 30.0 + i]),
+      ];
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: series,
+              times: const [1000, 2000, 3000],
+              window: (from: 1000, to: 3000),
+              format: (v) => '${v.toStringAsFixed(0)}%',
+              height: 90,
+              axis: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final box = tester.getRect(find.byType(MetricChartPlot));
+      // Tap to pin at the last timestamp so we can inspect and scroll rows.
+      await tester.tapAt(Offset(box.right - 2, box.center.dy));
+      await tester.pump();
+
+      final tooltipScroll = find.byType(SingleChildScrollView);
+      expect(tooltipScroll, findsOneWidget);
+      final tooltipRect = tester.getRect(tooltipScroll);
+
+      // Exact timestamp match only: S1 has null at t=3000 so it must be omitted.
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('S1')),
+        findsNothing,
+      );
+
+      // Long label takes ellipsis while its reading ('30%') remains fully inside.
+      final longLabelFinder = find.descendant(
+        of: tooltipScroll,
+        matching: find.text(longLabel),
+      );
+      final firstReadingFinder = find.descendant(
+        of: tooltipScroll,
+        matching: find.text('30%'),
+      );
+      expect(longLabelFinder, findsOneWidget);
+      expect(firstReadingFinder, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(longLabelFinder).didExceedMaxLines,
+        isTrue,
+      );
+      final readingRect = tester.getRect(firstReadingFinder);
+      expect(readingRect.width, greaterThan(0));
+      expect(readingRect.right, lessThanOrEqualTo(tooltipRect.right));
+
+      // The 12th series starts clipped below the 90px chart tooltip and becomes
+      // reachable inside the viewport once scrolled.
+      final lastLabelFinder = find.descendant(
+        of: tooltipScroll,
+        matching: find.text('Series-11'),
+      );
+      final lastReadingFinder = find.descendant(
+        of: tooltipScroll,
+        matching: find.text('41%'),
+      );
+      expect(lastLabelFinder, findsOneWidget);
+      expect(tester.getRect(lastLabelFinder).bottom, greaterThan(tooltipRect.bottom));
+
+      await tester.drag(tooltipScroll, const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      final scrolledLastRect = tester.getRect(lastLabelFinder);
+      final scrolledReadingRect = tester.getRect(lastReadingFinder);
+      expect(scrolledLastRect.top, greaterThanOrEqualTo(tooltipRect.top));
+      expect(scrolledLastRect.bottom, lessThanOrEqualTo(tooltipRect.bottom));
+      expect(scrolledReadingRect.bottom, lessThanOrEqualTo(tooltipRect.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long-press tooltip clears on PointerCancelEvent', (
       tester,
     ) async {
       await getIt.reset();
@@ -686,7 +667,6 @@ void main() {
               series: const [HistorySeries('CPU', Color(0xFF2196F3), [25, 75])],
               times: const [1000, 2000],
               format: (v) => '${v.toStringAsFixed(0)}%',
-              smooth: true,
               axis: 1,
             ),
           ),
@@ -694,28 +674,19 @@ void main() {
       );
       await tester.pump();
 
-      final chartBox = tester.getRect(find.byType(MetricChart));
-      final target = Offset(chartBox.right - 12, chartBox.center.dy);
+      final box = tester.getRect(find.byType(MetricChartPlot));
+      final target = Offset(box.right - 12, box.center.dy);
+      final gesture = await tester.startGesture(target);
+      await tester.pump(const Duration(milliseconds: 600));
+      final tooltipScroll = find.byType(SingleChildScrollView);
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('75%')),
+        findsOneWidget,
+      );
 
-      // Touch press/drag
-      final touch = await tester.startGesture(target);
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('CPU 75%'), findsOneWidget);
-      await touch.up();
+      await gesture.cancel();
       await tester.pump();
-      expect(find.text('CPU 75%'), findsNothing);
-
-      // Mouse hover
-      final pointer = TestPointer(1, PointerDeviceKind.mouse);
-      await tester.sendEventToBinding(pointer.addPointer());
-      await tester.pump();
-      await tester.sendEventToBinding(pointer.hover(target));
-      await tester.pump();
-      expect(find.text('CPU 75%'), findsOneWidget);
-
-      await tester.sendEventToBinding(pointer.hover(Offset.zero));
-      await tester.pump();
-      expect(find.text('CPU 75%'), findsNothing);
+      expect(tooltipScroll, findsNothing);
     });
   });
 }

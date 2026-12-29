@@ -655,7 +655,6 @@ MetricChartSpec? _chart(
     // Two or three ticks: at less the axis labels touch.
     height: 90,
     animate: false,
-    sliding: false,
   );
   return spec.hasData ? spec : null;
 }
@@ -674,7 +673,6 @@ MetricChartSpec? _spark(
     height: 40,
     axis: 0,
     animate: false,
-    sliding: false,
   );
   return spec.hasData ? spec : null;
 }

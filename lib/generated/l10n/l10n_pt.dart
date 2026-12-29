@@ -7903,11 +7903,4 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get smoothChartTip =>
       'Desenhar linhas do histórico de métricas com curvas suaves em vez de segmentos retos';
-
-  @override
-  String get slidingChart => 'Gráficos deslizantes';
-
-  @override
-  String get slidingChartTip =>
-      'Deslizar horizontalmente os gráficos de métricas em tempo real conforme novas amostras chegam (pode afetar negativamente o desempenho)';
 }
